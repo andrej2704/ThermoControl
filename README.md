@@ -1,23 +1,23 @@
-# ThermalForge
+# ThermoControl
 
 **Free Apple fan control, open source, for Apple Silicon Macs (M1, M2, M3, M4, M5, M6): Mac mini, MacBook, MacBook Pro, Mac Studio, iMac.** Menu bar app + CLI.
 
 Built in 2026 with Swift. No subscriptions, no telemetry, no ads.
 
-ThermalForge by [Producer Guy](https://github.com/ProducerGuy)
+ThermoControl is an MIT-licensed fork of [ProducerGuy/ThermalForge](https://github.com/ProducerGuy/ThermalForge).
 
-[![CI](https://github.com/ProducerGuy/ThermalForge/actions/workflows/ci.yml/badge.svg)](https://github.com/ProducerGuy/ThermalForge/actions/workflows/ci.yml)
+[![CI](https://github.com/andrej2704/ThermoControl/actions/workflows/ci.yml/badge.svg)](https://github.com/andrej2704/ThermoControl/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-black?logo=apple)](https://www.apple.com/macos/)
 [![Apple Silicon](https://img.shields.io/badge/Apple%20Silicon-M1%2C%20M2%2C%20M3%2C%20M4%2C%20M5%2C%20M6-orange)](https://support.apple.com/en-us/116943)
 
 ---
 
-## Why ThermalForge?
+## Why ThermoControl?
 
 Tools like **Macs Fan Control** and **TG Pro** charge $15–$20 for fan control that hasn't fundamentally improved in years. Both require manual configuration, neither learns anything about your machine, and both have documented problems on Apple Silicon.
 
-| Feature | ThermalForge | Macs Fan Control | TG Pro |
+| Feature | ThermoControl | Macs Fan Control | TG Pro |
 |---|---|---|---|
 | Smart adaptive fan curve | **Yes** | No | No |
 | Machine-specific calibration | No | No | No |
@@ -80,42 +80,35 @@ Thermal polling runs at 100ms (matching Apple's own thermalmonitord cadence) for
 
 ## Install
 
-### Option A: Homebrew (recommended)
+### From source
 
 ```bash
-brew tap ProducerGuy/tap
-brew trust --formula ProducerGuy/tap/thermalforge
-brew install thermalforge
-sudo thermalforge install
-```
-
-Homebrew requires third-party taps to be trusted before it will run their formula, which is the `brew trust` step (per-formula, Homebrew's recommended form). `brew install` builds and installs the **CLI**. `sudo thermalforge install` then sets up the background daemon (so the app can control fans without a password every time) **and copies the menu bar app into `/Applications`**. You only run it once.
-
-### Option B: From source
-
-```bash
-git clone https://github.com/ProducerGuy/ThermalForge.git
-cd ThermalForge
+git clone https://github.com/andrej2704/ThermoControl.git
+cd ThermoControl
 ./setup.sh
 ```
 
 Builds everything, installs the CLI, creates the menu bar app in `/Applications`, and sets up the daemon. One password prompt, fully automatic.
 
+If ThermalForge was installed, the installer stops its menu bar app, returns fan control to Apple before unloading its daemon, and removes its system plist, socket, `/usr/local/bin/thermalforge`, and `/Applications/ThermalForge.app`. ThermalForge calibration, profiles, recordings, logs, and preferences are left in place, not imported. If you installed ThermalForge through Homebrew, its formula is not removed; remove it with Homebrew so you don't accidentally reinstall the old daemon.
+
 ### After install
 
-Open ThermalForge from Spotlight, Finder (Applications > ThermalForge), or terminal:
+Open ThermoControl from Spotlight, Finder (Applications > ThermoControl), or terminal:
 
 ```bash
-open /Applications/ThermalForge.app
+open /Applications/ThermoControl.app
 ```
 
 Turn on **Launch at Login** in the menu bar dropdown and it starts automatically on every boot.
 
+**Check for updates** is on by default and checks [ThermoControl releases](https://github.com/andrej2704/ThermoControl/releases/latest) about once a day. Turn it off in the menu to stop those requests and hide the release banner. To update a source install, run `git pull && ./setup.sh` from your checkout.
+
 ## Security
 
-ThermalForge controls fans through a background daemon, and 0.2.0 locks down how you talk to it:
+ThermoControl controls fans through a background daemon, and 0.2.0 locks down how you talk to it:
 
-- **Private control socket.** The daemon listens on `/var/run/thermalforge.sock`, mode `0600`, owned by the user who ran `sudo thermalforge install`. Only that user and root can send fan commands — no other local account can drive your fans.
+- **Private control socket.** The daemon listens on `/var/run/thermocontrol.sock`, mode `0600`, owned by the user who ran `sudo thermocontrol install`. Only that user and root can send fan commands — no other local account can drive your fans.
 - **Structured, versioned protocol.** The CLI, app, and daemon speak a size-capped, versioned message format. Oversized or malformed input is rejected rather than parsed, and a version mismatch surfaces as an "Update needed" prompt instead of silent divergence.
 - **Safety enforced in the daemon.** RPM requests above a fan's maximum are clamped in the daemon, not just the app. Commands are rate-limited. A thermal floor forces fans to maximum if a critical sensor crosses 95°C while a manual hold is keeping them too low — and it runs in the background service, so it works even with the menu bar app closed.
 - **Robust connection handling.** Connections are handled concurrently, bounded, and timed out, so a stuck or slow client can't stall fan control.
@@ -136,7 +129,7 @@ This sawtooth pattern costs you sustained performance, wears hardware faster (th
 
 The Smart profile eliminates this. It monitors temperature velocity — not just where the temp is, but how fast it's rising — and ramps fans early enough to hold the chip below 85°C. The result: sustained peak clocks throughout your entire workload, less thermal cycling wear, and fans that run quieter overall because they never need to recover from a heat spike.
 
-Apple doesn't do this because silence sells in store demos and most users never run sustained workloads. ThermalForge gives power users the choice Apple doesn't.
+Apple doesn't do this because silence sells in store demos and most users never run sustained workloads. ThermoControl gives power users the choice Apple doesn't.
 
 ### How Smart works
 
@@ -152,51 +145,49 @@ Apple doesn't do this because silence sells in store demos and most users never 
 
 ### FAQ
 
-**What if ThermalForge closes during normal use?**
-The daemon's heartbeat watchdog detects the app is gone within 15 seconds and resets fans to Apple defaults. On next launch, the app syncs to whatever the daemon is currently holding rather than forcing a reset — so a hold you set deliberately (e.g. `sudo thermalforge max`) survives. If a thermal safety override is active when the app dies, the watchdog keeps fans at maximum and defers the reset until the machine has cooled below the safety threshold — it never drops fans back to auto while the machine is hot.
+**What if ThermoControl closes during normal use?**
+The daemon's heartbeat watchdog detects the app is gone within 15 seconds and resets fans to Apple defaults. On next launch, the app syncs to whatever the daemon is currently holding rather than forcing a reset — so a hold you set deliberately (e.g. `sudo thermocontrol max`) survives. If a thermal safety override is active when the app dies, the watchdog keeps fans at maximum and defers the reset until the machine has cooled below the safety threshold — it never drops fans back to auto while the machine is hot.
 
 ### Resets and troubleshooting
 
 **Reset fans right now:**
 ```bash
-thermalforge auto
+thermocontrol auto
 ```
 Resets the fans to Apple defaults and leaves your menu bar app running. Add `--stop-app` if you also want to quit the app so the reset sticks — otherwise a running profile re-applies its curve within seconds. With `--stop-app` the menu bar icon disappears (that's expected); relaunch from Spotlight or `/Applications` when you're done.
 
 **Fans loud and won't stop? Reset them now:**
 ```bash
-sudo killall ThermalForgeApp; sudo /usr/local/bin/thermalforge auto
+sudo killall ThermoControlApp; sudo /usr/local/bin/thermocontrol auto
 ```
-This always works, even if the app isn't running. It stops ThermalForge and hands fan control straight back to macOS — your fans will settle to normal within a few seconds. It writes directly to the hardware, so it doesn't depend on the app or the background service being healthy.
+This always works, even if the app isn't running. It stops ThermoControl and hands fan control straight back to macOS — your fans will settle to normal within a few seconds. It writes directly to the hardware, so it doesn't depend on the app or the background service being healthy.
 
-**Completely remove ThermalForge:**
+**Completely remove ThermoControl:**
 ```bash
-sudo thermalforge uninstall
+sudo thermocontrol uninstall
 ```
-Removes the background daemon, the `thermalforge` binary in `/usr/local/bin`, the menu bar app, and the daemon's logs. Your calibration and custom profiles, plus your recordings unless you saved them elsewhere, stay in `~/Library/Application Support/ThermalForge`, and the app's logs stay in `~/Library/Logs/ThermalForge`. Delete those folders yourself if you want a clean slate.
+Removes the background daemon, the `thermocontrol` binary in `/usr/local/bin`, the menu bar app, and the daemon's logs. Your calibration and custom profiles, plus your recordings unless you saved them elsewhere, stay in `~/Library/Application Support/ThermoControl`, and the app's logs stay in `~/Library/Logs/ThermoControl`. Delete those folders yourself if you want a clean slate.
 
-If installed via Homebrew, run `brew uninstall thermalforge` first.
-
-**"Update needed" after a Homebrew upgrade:** `brew upgrade` updates the app and CLI, but the background daemon keeps running the old build until you re-sync it. While they differ, the menu bar shows an **"Update needed"** banner and the CLI prints a version-mismatch warning, both naming the two versions. Fix it once with `sudo thermalforge install`; the banner clears when they match again.
+**"Update needed" after rebuilding:** The background daemon keeps running its installed build until you re-sync it. Re-run `./setup.sh` from the checkout to install the matching app, CLI, and daemon. This banner is separate from the optional release check.
 
 ### Disclaimer
 
-ThermalForge is provided as-is with no warranty. Use at your own risk.
+ThermoControl is provided as-is with no warranty. Use at your own risk.
 
 ## CLI
 
 ```bash
-thermalforge status        # JSON output: fan speeds + temps
-thermalforge max           # Max fans — no sudo when the daemon is running
-thermalforge auto          # Reset to Apple defaults
-thermalforge set 4000      # Set specific RPM — no sudo when the daemon is running
-thermalforge discover      # Dump all SMC keys (for new hardware)
-thermalforge watch         # Monitor mode with auto-boost profiles (requires sudo)
-thermalforge log           # Record thermal data to CSV (1Hz, auto-delete 24h)
-thermalforge log --rate 10 --duration 1h --no-expire   # 10Hz for 1 hour, keep forever
+thermocontrol status        # JSON output: fan speeds + temps
+thermocontrol max           # Max fans — no sudo when the daemon is running
+thermocontrol auto          # Reset to Apple defaults
+thermocontrol set 4000      # Set specific RPM — no sudo when the daemon is running
+thermocontrol discover      # Dump all SMC keys (for new hardware)
+thermocontrol watch         # Monitor mode with auto-boost profiles (requires sudo)
+thermocontrol log           # Record thermal data to CSV (1Hz, auto-delete 24h)
+thermocontrol log --rate 10 --duration 1h --no-expire   # 10Hz for 1 hour, keep forever
 ```
 
-`max` and `set` need root to unlock the fans, so when the daemon is installed they route through it and **don't need `sudo`**; without a daemon (e.g. an uninstalled from-source build) they write the hardware directly and need `sudo`. `auto` also routes through the daemon but never needed the unlock — resetting just hands control back to macOS. `watch` always needs `sudo` (it runs its own root monitor loop). Control a single fan with `--fan`, e.g. `thermalforge set 3000 --fan 1`.
+`max` and `set` need root to unlock the fans, so when the daemon is installed they route through it and **don't need `sudo`**; without a daemon (e.g. an uninstalled from-source build) they write the hardware directly and need `sudo`. `auto` also routes through the daemon but never needed the unlock — resetting just hands control back to macOS. `watch` always needs `sudo` (it runs its own root monitor loop). Control a single fan with `--fan`, e.g. `thermocontrol set 3000 --fan 1`.
 
 Fans settle **near** a commanded target rather than exactly on it, so `status` and the menu bar report an RPM slightly above or below what you set — that's the live tach reading, not an error.
 
@@ -210,7 +201,7 @@ Supported devices: Mac mini, MacBook, MacBook Pro, Mac Studio, iMac.
 
 Supported chips: M1, M2, M3, M4, M5, M6.
 
-Run `thermalforge discover` on your machine and [submit a compatibility report](../../issues/new?template=compatibility-report.md).
+Run `thermocontrol discover` on your machine and [submit a compatibility report](../../issues/new?template=compatibility-report.md).
 
 | Machine | Chip | Status |
 |---|---|---|
@@ -228,40 +219,29 @@ Run `thermalforge discover` on your machine and [submit a compatibility report](
 | MacBook Pro 14" M2 Max (2023) | M2 Max | Reported |
 | MacBook Pro M1 (2020) | M1 | Reported |
 
-SMC key names vary across chip generations — ThermalForge auto-detects at startup. The `discover` command dumps all keys so we can verify what your hardware uses. The more machines tested, the more robust ThermalForge becomes.
+SMC key names vary across chip generations — ThermoControl auto-detects at startup. The `discover` command dumps all keys so we can verify what your hardware uses. The more machines tested, the more robust ThermoControl becomes.
 
 ## Uninstall
 
-### Homebrew
-
 ```bash
-brew uninstall thermalforge
-sudo thermalforge uninstall
+sudo thermocontrol uninstall
 ```
 
-`thermalforge uninstall` removes the daemon, binary, app, calibration data, and all logs.
-
-### From source
-
-```bash
-sudo thermalforge uninstall
-```
-
-This removes the daemon, binary, app bundle, calibration data, and all logs.
+This keeps your ThermoControl user data. To delete your ThermoControl logs and Application Support folder too, run `./uninstall.sh` from the checkout instead. Both paths also remove any legacy ThermalForge daemon and system files as described above, leaving ThermalForge user data untouched.
 
 ## Contributing
 
-ThermalForge is a solo project but compatibility reports are hugely valuable. If you have an Apple Silicon Mac:
+ThermoControl is a solo project but compatibility reports are hugely valuable. If you have an Apple Silicon Mac:
 
-1. Install ThermalForge
-2. Run `thermalforge discover --output discover.txt`
+1. Install ThermoControl
+2. Run `thermocontrol discover --output discover.txt`
 3. [Open a compatibility report](../../issues/new?template=compatibility-report.md) and attach the file
 
-That's it. Every new machine tested makes ThermalForge better for everyone.
+That's it. Every new machine tested makes ThermoControl better for everyone.
 
 ## Thermal Logging
 
-No existing macOS tool exports structured thermal data with process correlation in a format designed for research. ThermalForge does.
+No existing macOS tool exports structured thermal data with process correlation in a format designed for research. ThermoControl does.
 
 ### Who this is for
 
@@ -273,8 +253,8 @@ No existing macOS tool exports structured thermal data with process correlation 
 ### What it captures
 
 ```bash
-thermalforge log                                          # 1Hz, auto-delete after 24h
-thermalforge log --rate 10 --duration 1h --no-expire      # 10Hz, 1 hour, keep forever
+thermocontrol log                                          # 1Hz, auto-delete after 24h
+thermocontrol log --rate 10 --duration 1h --no-expire      # 10Hz, 1 hour, keep forever
 ```
 
 Each session produces a self-contained folder:
@@ -283,7 +263,7 @@ Each session produces a self-contained folder:
 |---|---|
 | **thermal.csv** | Timestamped readings from every detected temperature sensor, fan RPM (actual + target), fan mode, at every sample interval |
 | **processes.csv** | Top 5 processes by CPU utilization at every sample — the missing link between thermal data and what caused it |
-| **metadata.json** | Machine model, chip, OS version, ThermalForge version, fan count, RPM range, sample rate, complete sensor dictionary, session start/end, total sample count |
+| **metadata.json** | Machine model, chip, OS version, ThermoControl version, fan count, RPM range, sample rate, complete sensor dictionary, session start/end, total sample count |
 
 ### Why this format
 
@@ -294,11 +274,11 @@ Each session produces a self-contained folder:
 
 ### Storage
 
-ThermalForge has three types of stored data, all automatically managed:
+ThermoControl has three types of stored data, all automatically managed:
 
-**App log** (daily files in `~/Library/Logs/ThermalForge/`) — one file per day (`thermalforge-2026-04-05.log`). Records all app events: profile changes, fan commands, temperature spikes, safety overrides, sustained trigger events. Auto-deletes files older than 7 days on app launch. Each daily file is small and easy to open or share.
+**App log** (daily files in `~/Library/Logs/ThermoControl/`) — one file per day (`thermocontrol-2026-04-05.log`). Records all app events: profile changes, fan commands, temperature spikes, safety overrides, sustained trigger events. Auto-deletes files older than 7 days on app launch. Each daily file is small and easy to open or share.
 
-**Research session logs** (`thermalforge log` exports in `~/Library/Application Support/ThermalForge/logs/`) — CSV/JSON research data. Auto-delete after 24 hours by default. Use `--no-expire` to keep permanently.
+**Research session logs** (`thermocontrol log` exports in `~/Library/Application Support/ThermoControl/logs/`) — CSV/JSON research data. Auto-delete after 24 hours by default. Use `--no-expire` to keep permanently.
 
 Nothing accumulates indefinitely. All cleanup runs automatically on app launch.
 
@@ -319,9 +299,9 @@ Nothing accumulates indefinitely. All cleanup runs automatically on app launch.
 A controlled testing framework for anyone who wants to understand their Mac's thermal behavior — modders validating thermal pad swaps, developers profiling their apps, engineers comparing cooling strategies.
 
 ```bash
-thermalforge experiment --workload cpu --fan smart --duration 10m --label "smart-baseline"
-thermalforge experiment --workload cpu --fan 75%  --duration 10m --label "fixed-75"
-thermalforge compare smart-baseline fixed-75
+thermocontrol experiment --workload cpu --fan smart --duration 10m --label "smart-baseline"
+thermocontrol experiment --workload cpu --fan 75%  --duration 10m --label "fixed-75"
+thermocontrol compare smart-baseline fixed-75
 ```
 
 **Controlled variables:**

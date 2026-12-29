@@ -1,6 +1,6 @@
 #!/bin/bash
 #
-# ThermalForge Setup
+# ThermoControl Setup
 # Run once: ./setup.sh
 #
 
@@ -8,21 +8,21 @@ set -e
 
 cd "$(dirname "$0")"
 
-echo "Building ThermalForge..."
+echo "Building ThermoControl..."
 swift build -c release --quiet
 
 echo "Installing (requires admin password once)..."
 
 # Kill old app and reset fans
-pkill -x ThermalForgeApp 2>/dev/null || true
+pkill -x ThermoControlApp 2>/dev/null || true
 sleep 1
-/usr/local/bin/thermalforge auto 2>/dev/null || true
+/usr/local/bin/thermocontrol auto 2>/dev/null || true
 
 # Generate app icon if needed
-if [ ! -f ThermalForge.icns ]; then
+if [ ! -f ThermoControl.icns ]; then
     echo "Generating app icon..."
     swift Scripts/generate-icon.swift
-    iconutil -c icns ThermalForge.iconset -o ThermalForge.icns
+    iconutil -c icns ThermoControl.iconset -o ThermoControl.icns
 fi
 
 # Clear extended attributes (quarantine) with Apple's xattr by full path: a bare
@@ -31,27 +31,27 @@ fi
 XATTR=/usr/bin/xattr
 
 # Install CLI and daemon (handles stopping old daemon if present)
-sudo "$XATTR" -c .build/release/thermalforge
-sudo .build/release/thermalforge install
+sudo "$XATTR" -c .build/release/thermocontrol
+sudo .build/release/thermocontrol install
 
 # Create the .app bundle in /Applications via the single shared assembler.
-# Version and macOS floor come from ThermalForgeVersion — no hardcoding, and
+# Version and macOS floor come from ThermoControlVersion — no hardcoding, and
 # byte-identical to the bundle the Homebrew path assembles.
-sudo .build/release/thermalforge build-app \
-    --binary .build/release/ThermalForgeApp \
-    --icon ThermalForge.icns \
-    --dest /Applications/ThermalForge.app
+sudo .build/release/thermocontrol build-app \
+    --binary .build/release/ThermoControlApp \
+    --icon ThermoControl.icns \
+    --dest /Applications/ThermoControl.app
 # Clear every file in the bundle, not just the top folder. find walks the tree
 # instead of relying on -r; -s clears a symlink itself, never what it points to.
-sudo find /Applications/ThermalForge.app -exec "$XATTR" -cs {} +
+sudo find /Applications/ThermoControl.app -exec "$XATTR" -cs {} +
 
 # Update Spotlight index
-sudo mdimport /Applications/ThermalForge.app 2>/dev/null || true
+sudo mdimport /Applications/ThermoControl.app 2>/dev/null || true
 
 echo ""
-echo "ThermalForge installed."
-echo "  - Open from Spotlight: search 'ThermalForge'"
-echo "  - Open from Finder: Applications > ThermalForge"
-echo "  - Or from terminal: open /Applications/ThermalForge.app"
+echo "ThermoControl installed."
+echo "  - Open from Spotlight: search 'ThermoControl'"
+echo "  - Open from Finder: Applications > ThermoControl"
+echo "  - Or from terminal: open /Applications/ThermoControl.app"
 echo ""
 echo "Turn on 'Launch at Login' in the menu bar dropdown and it starts automatically."

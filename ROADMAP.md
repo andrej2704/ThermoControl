@@ -1,4 +1,4 @@
-# ThermalForge Roadmap
+# ThermoControl Roadmap
 
 ## Built Features
 
@@ -16,7 +16,7 @@ Proactive thermal curve that monitors temperature velocity and ramps fans before
 
 ### Thermal Logging (Built)
 
-Research-grade data export: `thermalforge log`
+Research-grade data export: `thermocontrol log`
 
 - CSV with all temperature sensors, fan RPM (actual + target), fan mode per sample
 - Process CSV: top 5 processes by CPU at every sample
@@ -34,7 +34,7 @@ Research-grade data export: `thermalforge log`
 - SMC lock: serializes all fan control operations across daemon threads
 - Duplicate instance prevention
 - Temperature anomaly detection: instant spikes (>5°C in 2s) and sustained changes (>10°C in 30s) with 30-second rolling process buffer
-- Error logging to ~/Library/Logs/ThermalForge/ (daily rotation, 7-day retention)
+- Error logging to ~/Library/Logs/ThermoControl/ (daily rotation, 7-day retention)
 
 ---
 
@@ -104,7 +104,7 @@ The ease-in curve keeps Balanced quiet at low temperatures — at the midpoint, 
 - Temperature drops below 65°C: ramp-down governor at ~200 RPM/s lets temps stabilize
 - Below 50°C and rate-of-change ≤ 0: fans off
 
-**Silent (Apple Default)** is purely hands-off: ThermalForge monitors temperatures but Apple controls the fans entirely.
+**Silent (Apple Default)** is purely hands-off: ThermoControl monitors temperatures but Apple controls the fans entirely.
 
 ### Smart curve
 
@@ -138,7 +138,7 @@ Smart uses the same three-zone model with an S-curve shape and:
 
 ### Calibration (Research Tool)
 
-Machine-specific thermal calibration for the Smart profile. Currently available as a CLI-only research command (`sudo thermalforge calibrate`). The stress infrastructure (Metal compute + CPU stress with adaptive intensity) is built and functional — it can spike CPU and GPU load to measure thermal response.
+Machine-specific thermal calibration for the Smart profile. Currently available as a CLI-only research command (`sudo thermocontrol calibrate`). The stress infrastructure (Metal compute + CPU stress with adaptive intensity) is built and functional — it can spike CPU and GPU load to measure thermal response.
 
 The calibration methodology needs further research to produce data that meaningfully improves Smart's default curve. The fan control industry does not typically pre-calibrate — they use proportional curves with runtime adaptation, which is what Smart already does.
 
@@ -157,7 +157,7 @@ Additional data points for research-grade logging:
 - **GPU utilization** — Metal performance statistics or IOKit GPU activity.
 - **Memory pressure** — system memory pressure percentage.
 - **Delta-T over ambient** — temperatures as both absolute °C and delta above ambient. Standard comparison metric (Gamers Nexus, Notebookcheck, Jarrod's Tech).
-- **User markers** — `thermalforge mark "started render"` inserts annotated timestamp into active session.
+- **User markers** — `thermocontrol mark "started render"` inserts annotated timestamp into active session.
 - **Statistical summary** — min, max, mean, std dev, P95, P99 for all sensors. Time in each thermal state. Peak fan RPM.
 
 Sources: Gamers Nexus methodology, Notebookcheck stress tests, NASA MIL-STD-1540E, Apple WWDC 2019 Session 422.
@@ -167,9 +167,9 @@ Sources: Gamers Nexus methodology, Notebookcheck stress tests, NASA MIL-STD-1540
 Controlled thermal testing framework. No existing macOS tool offers this.
 
 ```bash
-thermalforge experiment --workload cpu --fan smart --duration 10m --label "smart-baseline"
-thermalforge experiment --workload gpu --fan 75%  --duration 10m --label "gpu-fixed-75"
-thermalforge compare smart-baseline gpu-fixed-75
+thermocontrol experiment --workload cpu --fan smart --duration 10m --label "smart-baseline"
+thermocontrol experiment --workload gpu --fan 75%  --duration 10m --label "gpu-fixed-75"
+thermocontrol compare smart-baseline gpu-fixed-75
 ```
 
 - Built-in workloads: CPU, GPU (Metal compute), CPU+GPU combined, idle baseline
@@ -200,7 +200,8 @@ Lightweight version check on app launch.
 - Hit GitHub releases API, compare against running version
 - Show "Update available" in menu bar dropdown with link
 - Non-intrusive — no popups
-- Homebrew: `brew upgrade thermalforge`
+- Update a source install with `git pull && ./setup.sh`
+- Optional release checks: turn off **Check for updates** in the menu
 - Future: Sparkle framework for in-place auto-update (requires Xcode project)
 
 ### SEO / AI Discoverability

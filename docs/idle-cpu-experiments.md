@@ -1,8 +1,8 @@
-# ThermalForge Idle CPU: Method and Evidence
+# ThermoControl Idle CPU: Method and Evidence
 
 ## Summary in plain language
 
-ThermalForge uses roughly **4% of one CPU core** while it is just sitting in the menu bar
+ThermoControl uses roughly **4% of one CPU core** while it is just sitting in the menu bar
 with nothing open. We wanted to know exactly where that goes, and whether we could lower it
 without making the app worse. We measured it rather than guessing.
 
@@ -38,7 +38,7 @@ method and evidence behind that conclusion, experiment by experiment.
 
 ---
 
-This document records how we measure where ThermalForge's idle CPU actually goes,
+This document records how we measure where ThermoControl's idle CPU actually goes,
 in enough detail that a stranger can reproduce each experiment and get a comparable
 number on their own machine. It is method and evidence, not opinion.
 
@@ -55,8 +55,8 @@ Reproduce it to get *your* number.
 
 ## How we measure (conventions shared by every experiment)
 
-- **Per-PID, never system-wide.** We measure the `ThermalForgeApp` PID (and the
-  `thermalforge` daemon PID) directly, so other apps can't contaminate the number.
+- **Per-PID, never system-wide.** We measure the `ThermoControlApp` PID (and the
+  `thermocontrol` daemon PID) directly, so other apps can't contaminate the number.
 - **Two independent tools, and they must agree.** A privileged, owner-run
   `powermetrics` for per-process CPU ms/s and User%, cross-checked against a
   non-privileged `ps` utime/stime delta over the same window. If they disagree, the
@@ -64,7 +64,7 @@ Reproduce it to get *your* number.
 - **Same protocol every run, so windows are comparable:** fresh quit and relaunch,
   the dropdown stays **closed and untouched**, settle **2 minutes**, then a **120-second**
   window with both tools running concurrently.
-- **Record the spike-storm rate during the window.** ThermalForge logs a
+- **Record the spike-storm rate during the window.** ThermoControl logs a
   per-process dump on each thermal spike; that logging's cost co-varies with how much
   the temperature is oscillating. A CPU number without its concurrent storm rate is not
   comparable to another. We count `Instant spike:` log lines inside the window.
@@ -77,15 +77,15 @@ Owner-run, privileged, per-process CPU ms/s and User%:
 
 ```
 sudo powermetrics --samplers tasks --show-process-energy -i 5000 -n 24 \
-  | grep -iE "Name|ThermalForge"
+  | grep -iE "Name|ThermoControl"
 ```
 
 Non-privileged cross-check, cumulative user/system CPU time delta over 120 s for a
 given PID, plus the storm rate from the log:
 
 ```
-LOG=~/Library/Logs/ThermalForge/thermalforge-$(date +%F).log
-PID=<ThermalForgeApp pid>
+LOG=~/Library/Logs/ThermoControl/thermocontrol-$(date +%F).log
+PID=<ThermoControlApp pid>
 sp0=$(grep -c "Instant spike:" "$LOG"); t0=$(ps -o utime=,stime= -p $PID)
 sleep 120
 t1=$(ps -o utime=,stime= -p $PID); sp1=$(grep -c "Instant spike:" "$LOG")
@@ -100,15 +100,15 @@ The two must land on the same total and the same user/system split.
 ## Experiment 1: Does the UI render account for idle CPU?  **RESOLVED**
 
 **Question.** People assume a menu bar app's idle CPU is the SwiftUI view constantly
-re-rendering behind a closed dropdown. Is that where ThermalForge's idle CPU goes?
+re-rendering behind a closed dropdown. Is that where ThermoControl's idle CPU goes?
 
 **Approach: turn off UI publishing, measure, compare.** One variable, one number, no
-attribution guesswork. ThermalForge's entire UI is driven from a single point: a
+attribution guesswork. ThermoControl's entire UI is driven from a single point: a
 `ThermalMonitor` callback (`AppState.onUpdate`) fires every 500 ms and writes four
 `@Published` properties that the menu bar label and the dropdown both observe. Disabling
 those writes eliminates every SwiftUI redraw at once.
 
-**The exact code change.** In `Sources/ThermalForgeApp/AppState.swift`, the callback is
+**The exact code change.** In `Sources/ThermoControlApp/AppState.swift`, the callback is
 turned into a no-op *before* the `@Published` writes, while the `Task { @MainActor }`
 hop is deliberately **kept**:
 
@@ -148,17 +148,17 @@ any render fix could buy.
 
 **How the diagnostic app was built and isolated.** The diagnostic build was assembled
 into a proper `.app` bundle in `/tmp` and given a **distinct bundle identifier**
-(`com.thermalforge.diag`, set with `plutil -replace CFBundleIdentifier` after assembly,
+(`com.thermocontrol.diag`, set with `plutil -replace CFBundleIdentifier` after assembly,
 so the only source change stays the one-line callback edit):
 
 ```
 swift build -c release --disable-sandbox
-.build/release/thermalforge build-app \
-  --binary .build/release/ThermalForgeApp --icon ThermalForge.icns \
-  --dest /tmp/tf-diag/ThermalForge.app
-plutil -replace CFBundleIdentifier -string com.thermalforge.diag \
-  /tmp/tf-diag/ThermalForge.app/Contents/Info.plist
-open /tmp/tf-diag/ThermalForge.app
+.build/release/thermocontrol build-app \
+  --binary .build/release/ThermoControlApp --icon ThermoControl.icns \
+  --dest /tmp/tf-diag/ThermoControl.app
+plutil -replace CFBundleIdentifier -string com.thermocontrol.diag \
+  /tmp/tf-diag/ThermoControl.app/Contents/Info.plist
+open /tmp/tf-diag/ThermoControl.app
 ```
 
 This matters, and it is not optional:
@@ -170,7 +170,7 @@ This matters, and it is not optional:
   cannot cross.
 - `SMAppService.mainApp` (the login item) targets the running bundle. A shared
   identifier means a stray registration would corrupt the **real** app's login item,
-  the same class of problem a bundle-less `.build/release/ThermalForgeApp` run causes
+  the same class of problem a bundle-less `.build/release/ThermoControlApp` run causes
   (no bundle identity, leaving a stale registration behind). A distinct identifier
   points any login-item action at the throwaway bundle instead.
 
@@ -236,7 +236,7 @@ entirely user-side.** Turning off *every* UI update left system time unmoved
 (2.13% to 2.11%); ~78% of idle CPU is UI-independent. Even the total-freeze ceiling only
 takes the app from 3.8% to 2.7%, and a fix that keeps the UI live buys less than that.
 
-The UI render is **not** where ThermalForge's idle CPU lives. That closes the render
+The UI render is **not** where ThermoControl's idle CPU lives. That closes the render
 question. The majority of idle CPU is system time (syscalls), which no render change
 can touch. Experiments 2 to 5 isolate the candidate syscall sources.
 
@@ -315,9 +315,9 @@ public func status() throws -> ThermalStatus {
 ```
 
 **Isolation and honesty of the build.** Same as Experiment 1: assembled to a `/tmp` bundle
-with the distinct identifier `com.thermalforge.diag` (separate `UserDefaults`, no login-item
+with the distinct identifier `com.thermocontrol.diag` (separate `UserDefaults`, no login-item
 reach), real app quit for the duration, installed daemon left running. The mode was passed
-with `open /tmp/tf-diag/ThermalForge.app --args --tf-smc-mode <mode>`, and each run **logged
+with `open /tmp/tf-diag/ThermoControl.app --args --tf-smc-mode <mode>`, and each run **logged
 the mode it started in**, so the record proves the mode rather than assuming the argument
 arrived. The diag defaults domain was cleared between runs so all three shared identical
 fresh state.
@@ -360,7 +360,7 @@ Both tools agree to 0.03pp or better on every round.
 
 ### Conclusion
 
-The sensor sweep costs ~2.7pp of one core, ~64% of the app's idle CPU. ThermalForge keeps
+The sensor sweep costs ~2.7pp of one core, ~64% of the app's idle CPU. ThermoControl keeps
 two guarantees deliberately: every read validated, and every sensor covered. With both held,
 the design-compliant minimum is the live sweep itself, so the entire 2.7pp is inherent. The
 floor run shows only what abandoning both guarantees would have bought, at most ~1.18pp, and

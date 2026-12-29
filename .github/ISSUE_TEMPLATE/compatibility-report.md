@@ -1,6 +1,6 @@
 ---
 name: Compatibility Report
-about: Report whether ThermalForge works on your Mac
+about: Report whether ThermoControl works on your Mac
 title: "[Compat] Mac __ M__"
 labels: compatibility
 ---
@@ -9,16 +9,16 @@ labels: compatibility
 **Chip:** (M1, M2, M3, M4, M5, M6, plus Pro, Max, or Ultra if applicable)
 **Year:**
 **macOS version:**
-**thermalforge version:**
+**thermocontrol version:**
 
 ## Results
 
-Run `thermalforge discover --output discover.txt` and attach the file.
+Run `thermocontrol discover --output discover.txt` and attach the file.
 
-- [ ] `thermalforge status` works (reads fans + temps)
-- [ ] `sudo thermalforge max` works (fans spin up)
-- [ ] `sudo thermalforge auto` works (fans reset)
-- [ ] `sudo thermalforge install` works (daemon starts)
+- [ ] `thermocontrol status` works (reads fans + temps)
+- [ ] `sudo thermocontrol max` works (fans spin up)
+- [ ] `sudo thermocontrol auto` works (fans reset)
+- [ ] `sudo thermocontrol install` works (daemon starts)
 - [ ] Menu bar app shows temps
 
 ## Discover output

@@ -3,36 +3,36 @@
 import PackageDescription
 
 let package = Package(
-    name: "ThermalForge",
+    name: "ThermoControl",
     platforms: [.macOS(.v14)],
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser", from: "1.3.0"),
     ],
     targets: [
         .target(
-            name: "ThermalForgeCore",
-            path: "Sources/ThermalForgeCore",
+            name: "ThermoControlCore",
+            path: "Sources/ThermoControlCore",
             linkerSettings: [
                 .linkedFramework("Metal"),
             ]
         ),
         .executableTarget(
-            name: "thermalforge",
+            name: "thermocontrol",
             dependencies: [
-                "ThermalForgeCore",
+                "ThermoControlCore",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ],
-            path: "Sources/thermalforge"
+            path: "Sources/thermocontrol"
         ),
         .executableTarget(
-            name: "ThermalForgeApp",
-            dependencies: ["ThermalForgeCore"],
-            path: "Sources/ThermalForgeApp"
+            name: "ThermoControlApp",
+            dependencies: ["ThermoControlCore"],
+            path: "Sources/ThermoControlApp"
         ),
         .testTarget(
-            name: "ThermalForgeTests",
-            dependencies: ["ThermalForgeCore"],
-            path: "Tests/ThermalForgeTests"
+            name: "ThermoControlTests",
+            dependencies: ["ThermoControlCore"],
+            path: "Tests/ThermoControlTests"
         ),
     ]
 )
