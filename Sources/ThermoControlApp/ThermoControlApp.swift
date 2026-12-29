@@ -57,17 +57,25 @@ private final class MenuBarController: NSObject, NSWindowDelegate {
     private let appState = AppState()
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let panel = MenuBarPanel()
-    private lazy var hostingView: NSView = NSHostingView(
-        rootView: MenuBarView()
-            .environmentObject(appState)
-            .fixedSize()
-            .onGeometryChange(for: CGSize.self, of: { $0.size }) { [weak self] size in
-                DispatchQueue.main.async {
-                    guard let self, self.panel.isVisible else { return }
-                    self.positionPanel(fitting: size)
+    private lazy var hostingView: NSView = {
+        let view = NSHostingView(
+            rootView: MenuBarView()
+                .environmentObject(appState)
+                .fixedSize()
+                .onGeometryChange(for: CGSize.self, of: { $0.size }) { [weak self] size in
+                    DispatchQueue.main.async {
+                        guard let self, self.panel.isVisible else { return }
+                        self.positionPanel(fitting: size)
+                    }
                 }
-            }
-    )
+        )
+        if #available(macOS 26, *) {
+            view.safeAreaRegions = []
+            view.wantsLayer = true
+            view.layer?.backgroundColor = NSColor.clear.cgColor
+        }
+        return view
+    }()
     private let badge = StatusBadge()
     private var stateObserver: AnyCancellable?
     private var renderedState: RenderedState?

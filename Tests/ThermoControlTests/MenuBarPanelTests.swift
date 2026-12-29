@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import Testing
 
 @testable import ThermoControlApp
@@ -6,6 +6,29 @@ import Testing
 @Suite("Menu bar panel placement")
 struct MenuBarPanelTests {
     private let screen = CGRect(x: -1440, y: 80, width: 1440, height: 850)
+
+    @MainActor
+    @Test func backdropHostsContentAsThePanelResizes() throws {
+        _ = NSApplication.shared
+        let panel = MenuBarPanel()
+        let hostedView = NSView()
+        panel.host(hostedView)
+        let backdrop = try #require(panel.contentView)
+
+        if #available(macOS 26, *) {
+            let glass = try #require(backdrop as? NSGlassEffectView)
+            #expect(glass.contentView === hostedView)
+        } else {
+            let visualEffect = try #require(backdrop as? NSVisualEffectView)
+            #expect(visualEffect.blendingMode == .behindWindow)
+        }
+
+        for height in [300.0, 416.0] {
+            panel.setContentSize(NSSize(width: 284, height: height))
+            backdrop.layoutSubtreeIfNeeded()
+            #expect(backdrop.convert(hostedView.bounds, from: hostedView) == backdrop.bounds)
+        }
+    }
 
     @Test func resizingKeepsPanelFlushAndLeftAligned() {
         let anchor = CGPoint(x: -600, y: 930)

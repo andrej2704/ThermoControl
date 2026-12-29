@@ -1,8 +1,6 @@
 import AppKit
 
 final class MenuBarPanel: NSPanel {
-    private let backdrop = MenuBarBackdrop.make()
-
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                    backing: .buffered, defer: true)
@@ -14,13 +12,23 @@ final class MenuBarPanel: NSPanel {
         isMovable = false
         level = .popUpMenu
         collectionBehavior = [.canJoinAllSpaces, .transient, .fullScreenAuxiliary]
-        contentView = backdrop
     }
 
     func host(_ view: NSView) {
-        view.frame = backdrop.bounds
         view.autoresizingMask = [.width, .height]
-        backdrop.addSubview(view)
+
+        if #available(macOS 26, *) {
+            let glass = NSGlassEffectView()
+            glass.style = .regular
+            glass.cornerRadius = 16
+            glass.contentView = view
+            contentView = glass
+        } else {
+            let backdrop = MenuBarBackdrop.make()
+            view.frame = backdrop.bounds
+            backdrop.addSubview(view)
+            contentView = backdrop
+        }
     }
 
     private final class MenuBarBackdrop: NSVisualEffectView {

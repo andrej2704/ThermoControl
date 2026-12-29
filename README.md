@@ -46,6 +46,7 @@ Tools like **Macs Fan Control** and **TG Pro** charge $15–$20 for fan control 
 ## Features
 
 - Live CPU, GPU, RAM, SSD, and ambient temperatures in the menu bar panel, plus RPM and percent of maximum for each fan
+- Liquid Glass menu bar panel on macOS 26 and later; standard menu material on earlier supported versions
 - Five fan profiles with proportional curves (not binary on/off)
 - Thermal logging — CSV + JSON data export with process correlation for research
 - Automatic fan re-apply after sleep/wake
