@@ -109,5 +109,26 @@ struct FanCommandPumpTests {
             _ = done.wait(timeout: .now() + 2)
             #expect(box.value == expected)
         }
+
+        @Test func shutdownDrainsInOrderAndRejectsLateSubmissions() throws {
+            let h = Harness()
+            let finished = DispatchSemaphore(value: 0)
+            let rejected = DispatchSemaphore(value: 0)
+            let pump = FanCommandPump { h.execute($0) }
+            pump.submit(.setRPM(1000))
+            let started = h.firstStarted.wait(timeout: .now() + 2)
+            if started != .success { h.releaseFirst.signal() }
+            try #require(started == .success)
+            pump.submit(.setRPM(2000))
+            pump.finish {
+                h.execute(.releaseAppHold)
+                finished.signal()
+            }
+            pump.submit(.setMax) { ok in if !ok { rejected.signal() } }
+            h.releaseFirst.signal()
+            #expect(finished.wait(timeout: .now() + 2) == .success)
+            #expect(rejected.wait(timeout: .now() + 2) == .success)
+            #expect(h.recorded == [.setRPM(1000), .setRPM(2000), .releaseAppHold])
+        }
     }
 }

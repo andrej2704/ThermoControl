@@ -24,6 +24,7 @@ public final class FanCommandPump: @unchecked Sendable {
     /// Fan writes awaiting the serial queue, oldest-first, each with its optional
     /// completion. Guarded by `lock`.
     private var pending: [(command: FanCommand, done: Completion?)] = []
+    private var accepting = true
 
     /// - execute: performs one command (blocking socket I/O is fine — it runs on the
     ///   pump's background queue, never the main thread) and returns whether it
@@ -65,6 +66,11 @@ public final class FanCommandPump: @unchecked Sendable {
     ///     for it, nor it for a setRPM.
     public func submit(_ command: FanCommand, onComplete: Completion? = nil) {
         lock.lock()
+        guard accepting else {
+            lock.unlock()
+            if let onComplete { queue.async { onComplete(false) } }
+            return
+        }
         if onComplete == nil, case .setRPM = command,
            let last = pending.last, last.done == nil, case .setRPM = last.command {
             pending[pending.count - 1] = (command, nil)   // coalesce consecutive setRPM
@@ -74,6 +80,18 @@ public final class FanCommandPump: @unchecked Sendable {
         lock.unlock()
 
         queue.async { [weak self] in self?.drain() }
+    }
+
+    /// Close submissions before draining, including any append whose queued kick
+    /// has not run yet. Finish on the same queue, after the last in-flight write.
+    public func finish(afterDraining: @escaping @Sendable () -> Void) {
+        lock.lock()
+        accepting = false
+        lock.unlock()
+        queue.async { [self] in
+            drain()
+            afterDraining()
+        }
     }
 
     /// Drain pending writes in order. Only one drain runs at a time (the queue is

@@ -74,6 +74,7 @@ final class AppState: ObservableObject {
     }
 
     private var monitor: ThermalMonitor?
+    private var terminating = false
     private var automaticReleasePending = false
     private var latestMenuBarTemperature: Float?
     private var updateCheckTask: Task<Void, Never>?
@@ -185,7 +186,7 @@ final class AppState: ObservableObject {
             }
 
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, !self.terminating else { return }
                 self.externalHold = adopted
                 // Restore the user's last chosen profile, but NEVER over a reflected CLI
                 // hold — that hold is the most recent explicit intent and wins. With no
@@ -389,7 +390,7 @@ final class AppState: ObservableObject {
                 guard let self else { return }
                 // Don't fight a CLI hold — the user set it deliberately. Decide on
                 // the main actor where externalHold lives; selecting a profile takes over.
-                guard self.externalHold == nil else { return }
+                guard self.externalHold == nil, !self.terminating else { return }
                 // Do not enqueue an old profile's ramp behind the user's auto reset.
                 // Safety override uses setMax and must still reach the daemon.
                 if case .setRPM = command, self.isResettingToAppleDefault || self.activeProfile.curve.handsOff {
@@ -427,6 +428,21 @@ final class AppState: ObservableObject {
 
     // MARK: - Actions
 
+    func prepareForTermination() {
+        guard !terminating else { return }
+        terminating = true
+        monitor?.stop()
+        heartbeatTimer?.cancel()
+        commandPump.finish {
+            do {
+                try DaemonClient().execute(.releaseAppHold)
+            } catch {
+                TFLogger.shared.error("Fan release on quit failed: \(error); leaving recovery to the daemon watchdog")
+            }
+            DispatchQueue.main.async { NSApp.reply(toApplicationShouldTerminate: true) }
+        }
+    }
+
     /// Explicit user takeover of any reflected CLI hold. Returns whether one was
     /// active, so the caller can clear the daemon's unsupervised hold (send a
     /// command) rather than leave it orphaned.
@@ -458,7 +474,7 @@ final class AppState: ObservableObject {
     }
 
     func selectProfile(_ profile: FanProfile) {
-        guard !isResettingToAppleDefault else { return }
+        guard !isResettingToAppleDefault, !terminating else { return }
         if profile.id == FanProfile.silent.id {
             resetToAppleDefault()
             return
