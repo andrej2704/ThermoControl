@@ -21,6 +21,11 @@ final class AppState: ObservableObject {
             publishMenuBarTemperature()
         }
     }
+    @Published var menuBarDisplayMode = MenuBarDisplayMode(
+        persistedValue: UserDefaults.standard.string(forKey: "menuBarDisplayMode")
+    ) {
+        didSet { UserDefaults.standard.set(menuBarDisplayMode.rawValue, forKey: "menuBarDisplayMode") }
+    }
     /// Reflects the current SMAppService login-item status so the menu toggle shows the
     /// right state. Initialized from that status as the property's DEFAULT (not reassigned
     /// in init), so `didSet` does NOT fire on launch — reading the state must never

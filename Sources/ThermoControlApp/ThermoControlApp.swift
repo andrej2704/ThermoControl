@@ -61,6 +61,7 @@ private final class MenuBarController: NSObject {
     private let appState = AppState()
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let popover = NSPopover()
+    private let badge = StatusBadge()
     private var stateObserver: AnyCancellable?
     private var renderedState: RenderedState?
 
@@ -74,10 +75,19 @@ private final class MenuBarController: NSObject {
         button.target = self
         button.action = #selector(togglePopover(_:))
         button.sendAction(on: [.leftMouseUp])
-        button.imagePosition = .imageLeading
-        button.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        button.imagePosition = .imageOnly
         button.setAccessibilityIdentifier("com.thermocontrol.menu-bar")
         button.setAccessibilityLabel("ThermoControl")
+        badge.wantsLayer = true
+        badge.layer?.cornerRadius = 2.5
+        badge.translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(badge)
+        NSLayoutConstraint.activate([
+            badge.widthAnchor.constraint(equalToConstant: 5),
+            badge.heightAnchor.constraint(equalToConstant: 5),
+            badge.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -3),
+            badge.topAnchor.constraint(equalTo: button.topAnchor, constant: 3),
+        ])
 
         popover.behavior = .transient
         popover.contentViewController = NSHostingController(
@@ -104,38 +114,39 @@ private final class MenuBarController: NSObject {
 
     private func render() {
         guard let button = statusItem.button else { return }
+        let mode = appState.menuBarDisplayMode
+        let fahrenheit = appState.useFahrenheit
         let snapshot = RenderedState(
             monitorState: appState.monitorState,
-            temperature: appState.menuBarTemperature,
-            fahrenheit: appState.useFahrenheit,
+            fields: MenuBarFields(mode: mode, temperature: appState.menuBarTemperature,
+                                  fahrenheit: fahrenheit, fans: appState.latestStatus?.fans ?? []),
+            mode: mode,
+            fahrenheit: fahrenheit,
             needsDaemonUpdate: appState.daemonVersionMismatch != nil
         )
         guard snapshot != renderedState else { return }
         renderedState = snapshot
 
-        let configuration = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
-        let symbol = NSImage(systemSymbolName: snapshot.iconName, accessibilityDescription: nil)?
-            .withSymbolConfiguration(configuration)
-        if snapshot.needsDaemonUpdate, let symbol {
-            button.image = NSImage(size: NSSize(width: 17, height: 16), flipped: false) { _ in
-                symbol.draw(in: NSRect(x: 0, y: 0, width: 14, height: 14))
-                NSColor.systemOrange.setFill()
-                NSBezierPath(ovalIn: NSRect(x: 12, y: 11, width: 5, height: 5)).fill()
-                return true
-            }
-        } else {
-            symbol?.isTemplate = true
-            button.image = symbol
-        }
-        button.title = snapshot.temperature.map { "\($0)°" } ?? ""
+        button.image = MenuBarLabelImage.make(glyph: mode.showsFanRPM ? nil : snapshot.iconName,
+                                             text: snapshot.fields.text)
+        badge.isHidden = !snapshot.needsDaemonUpdate && !(mode.showsFanRPM && snapshot.isSafetyOverride)
+        badge.layer?.backgroundColor = (mode.showsFanRPM && snapshot.isSafetyOverride
+                                        ? NSColor.systemRed : NSColor.systemOrange).cgColor
         button.setAccessibilityValue(snapshot.accessibilityValue)
+    }
+
+    private final class StatusBadge: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 
     private struct RenderedState: Equatable {
         let monitorState: MonitorState
-        let temperature: Int?
+        let fields: MenuBarFields
+        let mode: MenuBarDisplayMode
         let fahrenheit: Bool
         let needsDaemonUpdate: Bool
+
+        var isSafetyOverride: Bool { monitorState == .safetyOverride }
 
         var iconName: String {
             switch monitorState {
@@ -146,8 +157,17 @@ private final class MenuBarController: NSObject {
         }
 
         var accessibilityValue: String {
-            guard let temperature else { return "Temperature unavailable" }
-            return "\(temperature) degrees \(fahrenheit ? "Fahrenheit" : "Celsius")"
+            var parts: [String] = []
+            if isSafetyOverride { parts.append("Thermal safety override active") }
+            if needsDaemonUpdate { parts.append("Daemon update needed") }
+            if mode.showsFanRPM {
+                parts.append(fields.rpm.map { "\($0) RPM" } ?? "Fan speed unavailable")
+            }
+            if mode.showsTemperature {
+                parts.append(fields.temperature.map { "\($0) degrees \(fahrenheit ? "Fahrenheit" : "Celsius")" }
+                             ?? "Temperature unavailable")
+            }
+            return parts.joined(separator: ", ")
         }
     }
 }
