@@ -66,9 +66,7 @@ public final class ThermalMonitor {
     /// At 100ms thermal tick, 20 × 0.1s = 2 seconds.
     private static let monitorCadence = 20
 
-    /// UI update cadence: onUpdate fires every N thermal ticks.
-    /// At 100ms thermal tick, 5 × 0.1s = 500ms — smooth UI without excessive redraws.
-    private static let uiUpdateCadence = 5
+    private var statusPushGate = StatusPushGate()
 
     private var tickCounter = 0
 
@@ -115,7 +113,7 @@ public final class ThermalMonitor {
         return data
     }()
 
-    /// Called on UI update cadence (every 500ms) with updated status
+    /// Called with updated status every second or immediately on a profile/state transition.
     public var onUpdate: ((ThermalStatus, FanProfile, MonitorState) -> Void)?
     /// Called when a fan command needs to be executed (may require privilege)
     public var onFanCommand: ((FanCommand) throws -> Void)?
@@ -219,9 +217,7 @@ public final class ThermalMonitor {
                 lastAppliedRPMPercent = 1.0
                 TFLogger.shared.safety("Override triggered: \(String(format: "%.1f", maxTemp))°C — fans maxed")
             }
-            if tickCounter % Self.uiUpdateCadence == 0 {
-                onUpdate?(status, activeProfile, state)
-            }
+            publishStatusIfNeeded(status)
             tickCounter += 1
             return
         }
@@ -249,10 +245,7 @@ public final class ThermalMonitor {
             tickCurve(status: status, peakTemp: maxTemp)
         }
 
-        // UI update at slower cadence (every 500ms)
-        if tickCounter % Self.uiUpdateCadence == 0 {
-            onUpdate?(status, activeProfile, state)
-        }
+        publishStatusIfNeeded(status)
 
         tickCounter += 1
     }
@@ -558,6 +551,13 @@ public final class ThermalMonitor {
     }
 
     // MARK: - Helpers
+
+    private func publishStatusIfNeeded(_ status: ThermalStatus) {
+        if statusPushGate.shouldPush(now: ProcessInfo.processInfo.systemUptime,
+                                     profileID: activeProfile.id, state: state) {
+            onUpdate?(status, activeProfile, state)
+        }
+    }
 
     private func releaseAfterSustainedCold(_ temp: Float, stopTemp: Float) -> Bool {
         guard fansCurrentlyRunning else { return false }
