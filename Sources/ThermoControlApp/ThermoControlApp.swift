@@ -32,7 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidResignActive(_ notification: Notification) {
-        menuBarController?.dismissPopover()
+        menuBarController?.dismissPanel()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -53,10 +53,21 @@ struct ThermoControlApp: App {
 }
 
 @MainActor
-private final class MenuBarController: NSObject, NSPopoverDelegate {
+private final class MenuBarController: NSObject, NSWindowDelegate {
     private let appState = AppState()
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let popover = NSPopover()
+    private let panel = MenuBarPanel()
+    private lazy var hostingView: NSView = NSHostingView(
+        rootView: MenuBarView()
+            .environmentObject(appState)
+            .fixedSize()
+            .onGeometryChange(for: CGSize.self, of: { $0.size }) { [weak self] size in
+                DispatchQueue.main.async {
+                    guard let self, self.panel.isVisible else { return }
+                    self.positionPanel(fitting: size)
+                }
+            }
+    )
     private let badge = StatusBadge()
     private var stateObserver: AnyCancellable?
     private var renderedState: RenderedState?
@@ -64,7 +75,10 @@ private final class MenuBarController: NSObject, NSPopoverDelegate {
     private var globalEventMonitor: Any?
     private var spaceObserver: NSObjectProtocol?
 
-    func prepareForTermination() { appState.prepareForTermination() }
+    func prepareForTermination() {
+        dismissPanel()
+        appState.prepareForTermination()
+    }
 
     override init() {
         super.init()
@@ -74,7 +88,7 @@ private final class MenuBarController: NSObject, NSPopoverDelegate {
         }
 
         button.target = self
-        button.action = #selector(togglePopover(_:))
+        button.action = #selector(togglePanel(_:))
         button.sendAction(on: [.leftMouseUp])
         button.imagePosition = .imageOnly
         button.setAccessibilityIdentifier("com.thermocontrol.menu-bar")
@@ -90,12 +104,18 @@ private final class MenuBarController: NSObject, NSPopoverDelegate {
             badge.topAnchor.constraint(equalTo: button.topAnchor, constant: 3),
         ])
 
-        // Let the status button handle its own click without an earlier auto-dismiss.
-        popover.behavior = .applicationDefined
-        popover.delegate = self
-        popover.contentViewController = NSHostingController(
-            rootView: MenuBarView().environmentObject(appState)
-        )
+        panel.delegate = self
+        let backdrop = NSVisualEffectView()
+        backdrop.material = .menu
+        backdrop.blendingMode = .behindWindow
+        backdrop.state = .active
+        backdrop.wantsLayer = true
+        backdrop.layer?.cornerRadius = 10
+        backdrop.layer?.masksToBounds = true
+        panel.contentView = backdrop
+        hostingView.frame = backdrop.bounds
+        hostingView.autoresizingMask = [.width, .height]
+        backdrop.addSubview(hostingView)
 
         // @Published notifies before the change, so read the finished snapshot later.
         stateObserver = appState.objectWillChange.sink { [weak self] _ in
@@ -106,57 +126,80 @@ private final class MenuBarController: NSObject, NSPopoverDelegate {
         render()
     }
 
-    @objc private func togglePopover(_ sender: Any?) {
+    @objc private func togglePanel(_ sender: Any?) {
         guard let button = statusItem.button else { return }
-        if popover.isShown {
-            dismissPopover()
+        if panel.isVisible {
+            dismissPanel()
         } else {
+            guard positionPanel(fitting: hostingView.fittingSize) else {
+                TFLogger.shared.error("Could not position menu-bar panel")
+                return
+            }
             NSApp.activate()
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            guard popover.isShown else { return }
-            popover.contentViewController?.view.window?.makeKey()
+            panel.makeKeyAndOrderFront(nil)
+            guard panel.isVisible else {
+                TFLogger.shared.error("Could not show menu-bar panel")
+                return
+            }
+            button.highlight(true)
+            // Mouse tracking can clear the highlight after sending the button action.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.panel.isVisible else { return }
+                self.statusItem.button?.highlight(true)
+            }
             startDismissalMonitoring()
         }
     }
 
-    func dismissPopover() {
-        if popover.isShown { popover.close() }
+    @discardableResult
+    private func positionPanel(fitting size: CGSize) -> Bool {
+        guard let button = statusItem.button, let window = button.window, let screen = window.screen else {
+            return false
+        }
+        let buttonFrame = window.convertToScreen(button.convert(button.bounds, to: nil))
+        let frame = MenuBarPanel.frame(fitting: size, anchor: CGPoint(x: buttonFrame.minX, y: window.frame.minY),
+                                       visibleFrame: screen.visibleFrame)
+        guard !frame.isEmpty else { return false }
+        if panel.frame != frame { panel.setFrame(frame, display: true) }
+        return true
+    }
+
+    func dismissPanel() {
+        if panel.isVisible { panel.close() }
     }
 
     private func startDismissalMonitoring() {
         let mouseDown: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         localEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [mouseDown, .keyDown]) { [weak self] event in
-            guard let self, self.popover.isShown else { return event }
+            guard let self, self.panel.isVisible else { return event }
             if event.type == .keyDown {
                 guard event.keyCode == kVK_Escape else { return event }
-                self.dismissPopover()
+                self.dismissPanel()
                 return nil
             }
 
             if let window = event.window {
                 if window === self.statusItem.button?.window { return event }
-                if let popoverWindow = self.popover.contentViewController?.view.window,
-                   window === popoverWindow || window.parent === popoverWindow {
-                    return event
-                }
+                if window === self.panel || window.parent === self.panel { return event }
             }
-            self.dismissPopover()
+            self.dismissPanel()
             return event
         }
         globalEventMonitor = NSEvent.addGlobalMonitorForEvents(matching: mouseDown) { [weak self] _ in
-            self?.dismissPopover()
+            self?.dismissPanel()
         }
         if localEventMonitor == nil || globalEventMonitor == nil {
-            TFLogger.shared.error("Could not install all popover dismissal event monitors")
+            TFLogger.shared.error("Could not install all panel dismissal event monitors")
         }
         spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.dismissPopover() }
+            MainActor.assumeIsolated { self?.dismissPanel() }
         }
     }
 
-    func popoverDidClose(_ notification: Notification) {
+    func windowWillClose(_ notification: Notification) {
+        statusItem.button?.highlight(false)
         if let localEventMonitor { NSEvent.removeMonitor(localEventMonitor) }
         if let globalEventMonitor { NSEvent.removeMonitor(globalEventMonitor) }
         if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }

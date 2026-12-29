@@ -31,7 +31,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ThermoControlTests",
-            dependencies: ["ThermoControlCore"],
+            dependencies: ["ThermoControlCore", "ThermoControlApp"],
             path: "Tests/ThermoControlTests"
         ),
     ]

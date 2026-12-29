@@ -135,7 +135,7 @@ Open ThermoControl from Spotlight, Finder (Applications > ThermoControl), or ter
 open /Applications/ThermoControl.app
 ```
 
-Click the ThermoControl menu bar item to open or close the panel. The panel also closes when you click outside it, press Escape, or switch apps or Spaces.
+Click the ThermoControl menu bar item to toggle the panel directly beneath the menu bar. The panel also closes when you click outside it, press Escape, or switch apps or Spaces.
 
 The menu bar panel's **Profile** list shows the current selection in the header. Choose **Apple Default** to return fan control to macOS, or hover over a profile to see how its temperature thresholds work. The app remembers your selection across launches unless a Terminal hold is active.
 
