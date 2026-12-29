@@ -14,9 +14,12 @@ final class AppState: ObservableObject {
     @Published var latestStatus: ThermalStatus?
     @Published var activeProfile: FanProfile = .silent
     @Published var monitorState: MonitorState = .idle
-    @Published var maxTemp: Float?
+    @Published private(set) var menuBarTemperature: Int?
     @Published var useFahrenheit: Bool = UserDefaults.standard.bool(forKey: "useFahrenheit") {
-        didSet { UserDefaults.standard.set(useFahrenheit, forKey: "useFahrenheit") }
+        didSet {
+            UserDefaults.standard.set(useFahrenheit, forKey: "useFahrenheit")
+            publishMenuBarTemperature()
+        }
     }
     /// Reflects the current SMAppService login-item status so the menu toggle shows the
     /// right state. Initialized from that status as the property's DEFAULT (not reassigned
@@ -65,6 +68,7 @@ final class AppState: ObservableObject {
     }
 
     private var monitor: ThermalMonitor?
+    private var latestMenuBarTemperature: Float?
     private var updateCheckTask: Task<Void, Never>?
     private var wakeObserver: NSObjectProtocol?
     private let executor = PrivilegedExecutor()
@@ -366,12 +370,12 @@ final class AppState: ObservableObject {
                 self?.latestStatus = status
                 self?.activeProfile = profile
                 self?.monitorState = state
-                // Max of only the displayed sensors
                 // Peak across all CPU and GPU sensors for menu bar display
                 let displayPrefixes = ["TC", "Tp", "TG", "Tg"]
-                self?.maxTemp = status.temperatures
+                self?.latestMenuBarTemperature = status.temperatures
                     .filter { key, _ in displayPrefixes.contains(where: { key.hasPrefix($0) }) }
                     .values.max()
+                self?.publishMenuBarTemperature()
             }
         }
         monitor.onFanCommand = { [weak self] command in
@@ -394,6 +398,13 @@ final class AppState: ObservableObject {
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak monitor] _ in monitor?.invalidateHardwareInventory() }
+    }
+
+    private func publishMenuBarTemperature() {
+        let wholeDegrees = latestMenuBarTemperature.map { Int(useFahrenheit ? $0 * 9 / 5 + 32 : $0) }
+        if menuBarTemperature != wholeDegrees {
+            menuBarTemperature = wholeDegrees
+        }
     }
 
     // MARK: - Actions
