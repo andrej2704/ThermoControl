@@ -83,6 +83,7 @@ public final class ThermalMonitor {
     // MARK: - Smart Profile State
 
     private var tempHistory: [Float] = []
+    private var smartRamp = SmartRamp()
 
     // MARK: - Anomaly Detection
 
@@ -150,6 +151,7 @@ public final class ThermalMonitor {
             fanControl.invalidateSMCKeyInventory()
             fanOffGate = FanOffGate()
             tempHistory.removeAll()
+            smartRamp = SmartRamp()
             lastAppliedRPMPercent = 0
         }
     }
@@ -171,6 +173,7 @@ public final class ThermalMonitor {
             if profile.id == "smart" {
                 // Reset Smart state and reload calibration data
                 tempHistory.removeAll()
+                smartRamp = SmartRamp()
                 let loaded = CalibrationData.load()
                 if let error = loaded?.validationError {
                     TFLogger.shared.error("Calibration data rejected on reload: \(error)")
@@ -339,6 +342,7 @@ public final class ThermalMonitor {
 
         let maxRPM = status.fans.first.map { Float($0.maxRPM) } ?? 7826
         let minRPM = status.fans.first.map { Float($0.minRPM) } ?? 2317
+        guard maxRPM > 0, minRPM > 0, minRPM <= maxRPM else { return }
         let minPct = minRPM / maxRPM
 
         let isReleasing = releaseAfterSustainedCold(peakTemp, stopTemp: Self.smartStopTemp)
@@ -387,32 +391,18 @@ public final class ThermalMonitor {
             targetPct = 1.0
         }
 
-        // Clamp to valid range, enforce minimum RPM
-        targetPct = min(max(targetPct, 0), 1.0)
-        if targetPct > 0 && targetPct < minPct {
-            targetPct = minPct
-        }
-
-        // Ramp governors — per-profile rates, per-tick amounts
-        let rampUp = activeProfile.curve.rampUpPerSec * tickInterval
-        let rampDown = activeProfile.curve.rampDownPerSec * tickInterval
-
-        if targetPct > lastAppliedRPMPercent {
-            targetPct = min(targetPct, lastAppliedRPMPercent + rampUp)
-        } else if targetPct < lastAppliedRPMPercent {
-            targetPct = max(targetPct, lastAppliedRPMPercent - rampDown)
-        }
-
-        // Apply if changed meaningfully (threshold scaled for 100ms ticks)
-        if abs(targetPct - lastAppliedRPMPercent) > 0.002 {
-            let targetRPM = max(maxRPM * targetPct, minRPM)
+        if let step = smartRamp.next(now: ProcessInfo.processInfo.systemUptime,
+                                     previous: lastAppliedRPMPercent, target: targetPct, minimum: minPct,
+                                     upPerSecond: activeProfile.curve.rampUpPerSec,
+                                     downPerSecond: activeProfile.curve.rampDownPerSec) {
+            let targetRPM = max(maxRPM * step, minRPM)
             applyCommand(.setRPM(targetRPM))
 
             if !fansCurrentlyRunning {
                 TFLogger.shared.fan("Smart fans on: \(Int(targetRPM)) RPM at \(String(format: "%.1f", peakTemp))°C")
             }
 
-            lastAppliedRPMPercent = targetPct
+            lastAppliedRPMPercent = step
             fansCurrentlyRunning = true
             state = .active(profileName: "Smart")
         } else if fansCurrentlyRunning {
