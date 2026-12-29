@@ -174,6 +174,41 @@ struct ProfileTests {
         #expect(!FileManager.default.fileExists(atPath: dir.path))
     }
 
+    @Test("Partial Smart tuning retains the adaptive profile and unchanged defaults")
+    func smartOverrides() throws {
+        let profile = try FanProfile.configuredSmart(from: Data("""
+            {"stopTemp":45,"startTemp":48,"ceilingTemp":75,"rampUpPerSec":0.1,"sustainedTriggerSec":2}
+            """.utf8))
+        #expect(profile.id == FanProfile.smart.id)
+        #expect(profile.curve == .init(stopTemp: 45, startTemp: 48, ceilingTemp: 75,
+                                      maxRPMPercent: 1, curveShape: .sCurve, rampUpPerSec: 0.1,
+                                      rampDownPerSec: 0.025, sustainedTriggerSec: 2))
+    }
+
+    @Test("Missing, malformed or weakening Smart settings fall back as a whole")
+    func smartFallback() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("smart.json")
+        #expect(FanProfile.loadSmart(from: file) == .smart)
+        for json in [
+            #"{"ceilingTemp":75,"maxRPMPercent":0.5}"#,
+            #"{"startTemp":51,"stopTemp":50}"#,
+            #"{"rampUpPerSec":0.001}"#,
+            #"{"ceilingTemp":90}"#,
+            #"{"startTemp":null}"#,
+            #"{"rampDownPerSec":"NaN"}"#,
+            #"{"rampUpPerSec":1e100}"#,
+            #"{"sustainedTriggerSec": true}"#,
+        ] {
+            try Data(json.utf8).write(to: file)
+            #expect(FanProfile.loadSmart(from: file) == .smart, "\(json)")
+        }
+        try Data(#"{"ceilingTemp":75}"#.utf8).write(to: file)
+        #expect(FanProfile.loadSmart(from: file).curve.ceilingTemp == 75)
+    }
+
     @Test("Safety threshold is 95°C")
     func safetyThreshold() {
         #expect(FanProfile.safetyTempThreshold == 95.0)

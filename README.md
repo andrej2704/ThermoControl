@@ -102,6 +102,17 @@ The cap is 25–100%, subject to the hardware minimum; ramps are 2.5–100% of m
 and the start delay is 0–15 seconds. The 95°C safety override is unchanged.
 Only fixed-shape curves are accepted; upstream point-curve files are not imported.
 
+### Tune Smart
+
+Put optional overrides in `~/Library/Application Support/ThermoControl/smart.json`, for example
+`{"stopTemp":45,"startTemp":48,"ceilingTemp":75,"rampUpPerSec":0.1,"sustainedTriggerSec":2}`.
+Click Smart to load or reload the file; **Settings → Smart tuning** shows when non-default values
+are active. Missing keys retain the defaults. An invalid file is rejected as a whole.
+Tuning can make Smart more proactive, not less: stop 35–50°C, start 40–53°C and at least 3°C
+above stop, ceiling 65–85°C, ramp-up 5–100% and ramp-down 0.5–2.5% of maximum RPM per second,
+and delay 0–6 seconds. Shape, calibration, full-speed capability, and the 95°C safety override
+are unchanged. Remove the file and click Smart to restore the defaults.
+
 ## Install
 
 ### From source

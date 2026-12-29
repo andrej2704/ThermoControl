@@ -235,7 +235,7 @@ extension FanProfile {
 // MARK: - Persistence
 
 extension FanProfile {
-    private static var profilesDirectory: URL {
+    static var profilesDirectory: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/ThermoControl/profiles")
     }

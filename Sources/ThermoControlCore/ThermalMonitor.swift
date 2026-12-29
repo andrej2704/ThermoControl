@@ -325,15 +325,8 @@ public final class ThermalMonitor {
 
     // MARK: - Smart Profile
 
-    /// Target temperature ceiling — keep below this to avoid any throttling
-    private static let smartCeiling: Float = 85.0
-    /// Smart starts earlier than other profiles to get ahead of rising temps
-    private static let smartFloor: Float = 53.0
-
-    /// All profiles share the same off threshold — 50°C matches Apple's observed stop range
-    private static let smartStopTemp: Float = 50.0
-
     private func tickSmart(status: ThermalStatus, peakTemp: Float) {
+        let curve = activeProfile.curve
         // Sample temperature history at monitor cadence (2s) for stable rate-of-change
         if tickCounter % Self.monitorCadence == 0 {
             tempHistory.append(peakTemp)
@@ -345,16 +338,16 @@ public final class ThermalMonitor {
         guard maxRPM > 0, minRPM > 0, minRPM <= maxRPM else { return }
         let minPct = minRPM / maxRPM
 
-        let isReleasing = releaseAfterSustainedCold(peakTemp, stopTemp: Self.smartStopTemp)
+        let isReleasing = releaseAfterSustainedCold(peakTemp, stopTemp: curve.stopTemp)
         guard peakTemp > 0, !isReleasing else { return }
 
         // Below floor and fans not running: stay off
-        if peakTemp < Self.smartFloor && !fansCurrentlyRunning {
+        if peakTemp < curve.startTemp && !fansCurrentlyRunning {
             return
         }
 
         // Sustained trigger: per-profile duration
-        let sustainedTicksNeeded = Int(activeProfile.curve.sustainedTriggerSec / tickInterval)
+        let sustainedTicksNeeded = Int(curve.sustainedTriggerSec / tickInterval)
         if !fansCurrentlyRunning && sustainedAboveCount < sustainedTicksNeeded {
             if sustainedAboveCount == 1 {
                 TFLogger.shared.fan("Sustained trigger: \(String(format: "%.1f", peakTemp))°C — waiting (\(sustainedAboveCount)/\(sustainedTicksNeeded)) [Smart]")
@@ -365,7 +358,7 @@ public final class ThermalMonitor {
         let rate = rateOfChange()
         var targetPct: Float
 
-        if peakTemp < Self.smartFloor {
+        if peakTemp < curve.startTemp {
             targetPct = minPct
         } else if let cal = calibration, let calPct = cal.fanPercentForTemp(peakTemp) {
             // Calibrated: use machine-specific temp→fan lookup
@@ -373,13 +366,13 @@ public final class ThermalMonitor {
 
             if rate > 0 {
                 // Rising: boost proportionally to rate and proximity to ceiling
-                let urgency = min(max((peakTemp - Self.smartFloor) / (Self.smartCeiling - Self.smartFloor), 0), 1)
+                let urgency = min(max((peakTemp - curve.startTemp) / (curve.ceilingTemp - curve.startTemp), 0), 1)
                 targetPct = min(targetPct + rate * 0.15 * (1 + urgency), 1.0)
             }
         } else {
             // Uncalibrated: S-curve (matches profile curveShape)
-            let range = Self.smartCeiling - Self.smartFloor
-            let position = min(max((peakTemp - Self.smartFloor) / range, 0), 1)
+            let range = curve.ceilingTemp - curve.startTemp
+            let position = min(max((peakTemp - curve.startTemp) / range, 0), 1)
             targetPct = position * position * (3 - 2 * position)
 
             if rate > 0 {
@@ -387,14 +380,14 @@ public final class ThermalMonitor {
             }
         }
 
-        if peakTemp > Self.smartCeiling {
+        if peakTemp > curve.ceilingTemp {
             targetPct = 1.0
         }
 
         if let step = smartRamp.next(now: ProcessInfo.processInfo.systemUptime,
                                      previous: lastAppliedRPMPercent, target: targetPct, minimum: minPct,
-                                     upPerSecond: activeProfile.curve.rampUpPerSec,
-                                     downPerSecond: activeProfile.curve.rampDownPerSec) {
+                                     upPerSecond: curve.rampUpPerSec,
+                                     downPerSecond: curve.rampDownPerSec) {
             let targetRPM = max(maxRPM * step, minRPM)
             applyCommand(.setRPM(targetRPM))
 

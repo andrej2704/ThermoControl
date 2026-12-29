@@ -474,13 +474,14 @@ final class AppState: ObservableObject {
         }
     }
 
-    func selectProfile(_ profile: FanProfile) {
+    func selectProfile(_ choice: FanProfile) {
         guard !isResettingToAppleDefault, !terminating else { return }
+        let profile = choice.id == FanProfile.smart.id ? FanProfile.loadSmart() : choice
         if profile.id == FanProfile.silent.id {
             resetToAppleDefault()
             return
         }
-        guard profile.id != activeProfile.id || externalHold != nil else { return }
+        guard profile != activeProfile || externalHold != nil else { return }
         let took = seizeControl()
         activeProfile = profile
         persistSelectedProfile(profile.id)
@@ -510,8 +511,9 @@ final class AppState: ObservableObject {
     /// The profile to restore at launch: the persisted choice resolved against the known
     /// profiles, or Silent when nothing is saved or the id no longer exists.
     private func restoredProfile() -> FanProfile {
-        FanProfile.selectable(id: UserDefaults.standard.string(forKey: Self.selectedProfileKey),
-                              from: availableProfiles)
+        let id = UserDefaults.standard.string(forKey: Self.selectedProfileKey)
+        if id == FanProfile.smart.id { return FanProfile.loadSmart() }
+        return FanProfile.selectable(id: id, from: availableProfiles)
     }
 
     // MARK: - Daemon recovery

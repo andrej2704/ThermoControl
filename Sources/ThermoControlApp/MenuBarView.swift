@@ -124,6 +124,10 @@ struct MenuBarView: View {
                     Text("Both").tag(MenuBarDisplayMode.both)
                 }
                 .pickerStyle(.menu)
+                if appState.activeProfile.id == FanProfile.smart.id {
+                    LabeledContent("Smart tuning", value: appState.activeProfile == .smart ? "Built-in" : "smart.json")
+                        .help("Click the Smart row to reload its optional settings file.")
+                }
                 Toggle("Launch at Login", isOn: $appState.launchAtLogin)
                 Toggle("Check for updates", isOn: $appState.checksForUpdates)
             }
