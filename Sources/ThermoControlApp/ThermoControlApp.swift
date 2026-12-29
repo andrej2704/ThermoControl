@@ -35,6 +35,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarController?.dismissPanel()
     }
 
+    func openSettings() {
+        menuBarController?.openSettings()
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let menuBarController else { return .terminateNow }
         menuBarController.prepareForTermination()
@@ -49,6 +53,12 @@ struct ThermoControlApp: App {
         Settings {
             EmptyView()
         }
+        .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…", action: delegate.openSettings)
+                    .keyboardShortcut(",", modifiers: .command)
+            }
+        }
     }
 }
 
@@ -57,9 +67,18 @@ private final class MenuBarController: NSObject, NSWindowDelegate {
     private let appState = AppState()
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let panel = MenuBarPanel()
+    private lazy var settingsController: NSWindowController = {
+        let content = NSHostingController(rootView: ThermoControlSettingsView().environmentObject(appState))
+        let window = NSWindow(contentViewController: content)
+        window.title = "ThermoControl Settings"
+        window.styleMask = [.titled, .closable]
+        window.isRestorable = false
+        window.center()
+        return NSWindowController(window: window)
+    }()
     private lazy var hostingView: NSView = {
         let view = NSHostingView(
-            rootView: MenuBarView()
+            rootView: MenuBarView(openSettings: { [weak self] in self?.openSettings() })
                 .environmentObject(appState)
                 .fixedSize()
                 .onGeometryChange(for: CGSize.self, of: { $0.size }) { [weak self] size in
@@ -166,14 +185,31 @@ private final class MenuBarController: NSObject, NSWindowDelegate {
         if panel.isVisible { panel.close() }
     }
 
+    func openSettings() {
+        dismissPanel()
+        NSApp.activate()
+        settingsController.showWindow(nil)
+        settingsController.window?.makeKeyAndOrderFront(nil)
+    }
+
     private func startDismissalMonitoring() {
         let mouseDown: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         localEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [mouseDown, .keyDown]) { [weak self] event in
             guard let self, self.panel.isVisible else { return event }
             if event.type == .keyDown {
-                guard event.keyCode == kVK_Escape else { return event }
-                self.dismissPanel()
-                return nil
+                if event.keyCode == kVK_Escape {
+                    self.dismissPanel()
+                    return nil
+                }
+                let modifiers = event.modifierFlags.intersection([.command, .shift, .control, .option])
+                if modifiers == .command {
+                    switch event.charactersIgnoringModifiers?.lowercased() {
+                    case ",": self.openSettings(); return nil
+                    case "q": NSApp.terminate(nil); return nil
+                    default: break
+                    }
+                }
+                return event
             }
 
             if let window = event.window {

@@ -5,6 +5,7 @@
 //  Observable bridge between ThermalMonitor and SwiftUI.
 //
 
+import Combine
 import ServiceManagement
 import SwiftUI
 @preconcurrency import ThermoControlCore
@@ -16,6 +17,7 @@ final class AppState: ObservableObject {
     let availableProfiles = FanProfile.loadAll()
     @Published private(set) var isResettingToAppleDefault = false
     @Published var monitorState: MonitorState = .idle
+    @Published private(set) var thermalPressure = ThermalPressure(ProcessInfo.processInfo.thermalState)
     @Published private(set) var menuBarTemperature: Int?
     @Published var useFahrenheit: Bool = UserDefaults.standard.bool(forKey: "useFahrenheit") {
         didSet {
@@ -54,7 +56,7 @@ final class AppState: ObservableObject {
     @Published var daemonVersionMismatch: String?
     /// A hold set from the CLI (`sudo thermocontrol max`) that the app is
     /// reflecting rather than fighting. Non-nil suspends the app's automatic
-    /// profile control and drives the "held from Terminal" banner; the user
+    /// profile control and drives the "held from Terminal" line; the user
     /// takes back over by picking a profile or pressing Default.
     @Published var externalHold: DaemonHoldState?
     /// True when the daemon has stopped answering (two consecutive missed
@@ -89,6 +91,12 @@ final class AppState: ObservableObject {
     private var terminating = false
     private var automaticReleasePending = false
     private var latestMenuBarTemperature: Float?
+    private(set) var thermalPeaks = ThermalPeaks(temperatures: [:])
+    private var temperatureHistory = TemperatureHistory()
+    private(set) var temperatureTrends = TemperatureHistory.Snapshot()
+    private var fanInsight = FanInsight()
+    private var insightProfile: FanProfile?
+    private var thermalPressureObserver: AnyCancellable?
     private var updateCheckTask: Task<Void, Never>?
     private var wakeObserver: NSObjectProtocol?
     private let executor = PrivilegedExecutor()
@@ -128,6 +136,13 @@ final class AppState: ObservableObject {
     }()
 
     init() {
+        thermalPressureObserver = NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.thermalPressure = ThermalPressure(ProcessInfo.processInfo.thermalState)
+            }
+        thermalPressure = ThermalPressure(ProcessInfo.processInfo.thermalState)
+
         // launchAtLogin is initialized from SMAppService status as its property default
         // (above), NOT reassigned here — reassigning would fire didSet and re-register on
         // every launch. Reflecting state is a read; only a user toggle should register.
@@ -387,16 +402,21 @@ final class AppState: ObservableObject {
         guard let fc = try? FanControl() else { return }
 
         let monitor = ThermalMonitor(fanControl: fc, profile: activeProfile)
-        monitor.onUpdate = { [weak self] status, _, state in
+        monitor.onUpdate = { [weak self] status, profile, state, insight in
+            let time = ContinuousClock.now
             Task { @MainActor [weak self] in
-                self?.latestStatus = status
-                self?.monitorState = state
-                // Peak across all CPU and GPU sensors for menu bar display
-                let displayPrefixes = ["TC", "Tp", "TG", "Tg"]
-                self?.latestMenuBarTemperature = status.temperatures
-                    .filter { key, _ in displayPrefixes.contains(where: { key.hasPrefix($0) }) }
-                    .values.max()
-                self?.publishMenuBarTemperature()
+                guard let self else { return }
+                let peaks = ThermalPeaks(temperatures: status.temperatures)
+                self.thermalPeaks = peaks
+                if let trends = self.temperatureHistory.record(peaks, at: time) {
+                    self.temperatureTrends = trends
+                }
+                self.fanInsight = insight
+                self.insightProfile = profile
+                self.latestStatus = status
+                self.monitorState = state
+                self.latestMenuBarTemperature = [peaks.cpu, peaks.gpu].compactMap { $0 }.max()
+                self.publishMenuBarTemperature()
             }
         }
         monitor.onFanCommand = { [weak self] command in
@@ -438,6 +458,13 @@ final class AppState: ObservableObject {
         if menuBarTemperature != wholeDegrees {
             menuBarTemperature = wholeDegrees
         }
+    }
+
+    var fanExplanation: String? {
+        guard !daemonUnreachable else { return nil }
+        let insight = insightProfile == activeProfile ? fanInsight : FanInsight()
+        return insight.explanation(state: monitorState, handsOff: activeProfile.curve.handsOff,
+                                   hold: externalHold, peaks: thermalPeaks, fahrenheit: useFahrenheit)
     }
 
     // MARK: - Actions

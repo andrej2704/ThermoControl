@@ -138,9 +138,11 @@ open /Applications/ThermoControl.app
 
 Click the ThermoControl menu bar item to toggle the panel directly beneath the menu bar. The panel also closes when you click outside it, press Escape, or switch apps or Spaces.
 
-The menu bar panel's **Profile** list shows the current selection in the header. Choose **Apple Default** to return fan control to macOS, or hover over a profile to see how its temperature thresholds work. The app remembers your selection across launches unless a Terminal hold is active.
+The menu bar panel shows the selected profile and macOS thermal pressure (Nominal, Fair, Serious, or Critical) in the header. When ThermoControl is driving the fans, the line below shows the requested speed, the CPU or GPU temperature driving it, and Smart's temperature trend when available. That line also reports a safety override or a Terminal hold. Choose **Apple Default** to return fan control to macOS, or hover over a profile to see how its temperature thresholds work. The app remembers your selection across launches unless a Terminal hold is active.
 
-Under **Settings**, choose **°C** or **°F** and set **Menu bar shows** to **Temperature** (default), **Fan RPM**, or **Both**. The menu bar RPM is the rounded average across fans, including stopped fans; the panel shows each fan separately. Turn on **Launch at Login** to start ThermoControl automatically when you sign in.
+The CPU and GPU rows show inline temperature history sampled about every five seconds. Hover over a sparkline for its ten-minute min/max; the history is kept in memory and starts fresh on relaunch.
+
+Open **ThermoControl Settings…** (⌘,) at the bottom of the panel to choose **°C** or **°F** and set **Menu bar shows** to **Temperature** (default), **Fan RPM**, or **Both**. The menu bar RPM is the rounded average across fans, including stopped fans; the panel shows each fan separately. Settings also shows whether the active Smart profile uses the built-in tuning or `smart.json`. Turn on **Launch at Login** to start ThermoControl automatically when you sign in.
 
 **Auto-revert** is off by default. Choose 15, 30, or 60 minutes to switch the app profile to
 **Apple Default** on the first heartbeat after expiry. Selecting a different profile, restoring
@@ -148,7 +150,7 @@ a saved profile on launch, or changing the duration starts a fresh interval. Sle
 the interval; if it expires asleep, the app checks after wake. A failed handback leaves the current
 selection in place and retries. The timer never clears a fan hold set from Terminal.
 
-**Check for updates** is on by default and checks [ThermoControl releases](https://github.com/andrej2704/ThermoControl/releases/latest) about once a day. Turn it off in the menu to stop those requests and hide the release banner. To update a source install, run `git pull && ./setup.sh` from your checkout.
+**Check for updates** is on by default and checks [ThermoControl releases](https://github.com/andrej2704/ThermoControl/releases/latest) about once a day. Turn it off in Settings to stop those requests and hide the release banner. To update a source install, run `git pull && ./setup.sh` from your checkout.
 
 ## Security
 
@@ -237,7 +239,7 @@ thermocontrol log --rate 10 --duration 1h --no-expire   # 10Hz for 1 hour, keep 
 
 Fans settle **near** a commanded target rather than exactly on it, so `status` and the menu bar report an RPM slightly above or below what you set — that's the live tach reading, not an error.
 
-Set fans from the terminal and the menu bar app shows a **"Fans held from Terminal"** banner and pauses its automatic control so it won't fight you. Select **Apple Default** (even if it is already selected) to release the hold to macOS, or choose another profile to take over.
+Set fans from the terminal and the menu bar app shows **"Held from Terminal"** beneath the header and pauses its automatic control so it won't fight you. Select **Apple Default** (even if it is already selected) to release the hold to macOS, or choose another profile to take over.
 
 ## Compatibility
 

@@ -115,7 +115,7 @@ public final class ThermalMonitor {
     }()
 
     /// Called with updated status every second or immediately on a profile/state transition.
-    public var onUpdate: ((ThermalStatus, FanProfile, MonitorState) -> Void)?
+    public var onUpdate: ((ThermalStatus, FanProfile, MonitorState, FanInsight) -> Void)?
     /// Called when a fan command needs to be executed (may require privilege)
     public var onFanCommand: ((FanCommand) throws -> Void)?
 
@@ -530,7 +530,14 @@ public final class ThermalMonitor {
     private func publishStatusIfNeeded(_ status: ThermalStatus) {
         if statusPushGate.shouldPush(now: ProcessInfo.processInfo.systemUptime,
                                      profileID: activeProfile.id, state: state) {
-            onUpdate?(status, activeProfile, state)
+            let fan = status.fans.first
+            let maxRPM = Float(fan?.maxRPM ?? 7826)
+            let minRPM = Float(fan?.minRPM ?? 2317)
+            let target = fansCurrentlyRunning && maxRPM > 0
+                ? max(lastAppliedRPMPercent, minRPM / maxRPM) : nil
+            let rate = activeProfile.id == FanProfile.smart.id && tempHistory.count >= 2
+                ? rateOfChange() : nil
+            onUpdate?(status, activeProfile, state, FanInsight(targetFraction: target, temperatureRate: rate))
         }
     }
 

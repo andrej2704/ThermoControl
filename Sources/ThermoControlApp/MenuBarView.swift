@@ -10,15 +10,27 @@ import ThermoControlCore
 
 struct MenuBarView: View {
     @EnvironmentObject var appState: AppState
+    let openSettings: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Header
-            HStack {
-                Text("ThermoControl")
-                    .font(.headline)
-                Spacer()
-                stateIndicator
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text("ThermoControl")
+                        .font(.headline)
+                        .layoutPriority(1)
+                    Spacer(minLength: 4)
+                    stateIndicator
+                }
+                if let explanation = appState.fanExplanation {
+                    Text(explanation)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .help(appState.externalHold == nil ? explanation
+                              : "\(explanation). Select Apple Default or another profile to release.")
+                }
             }
             .padding(.horizontal, 12)
             .padding(.top, 10)
@@ -29,7 +41,7 @@ struct MenuBarView: View {
             if appState.daemonUnreachable {
                 // Daemon not answering — nothing in the app can touch the fans, so
                 // this takes over the top of the menu and offers a one-click fix.
-                // The version/hold banners are moot while it's unreachable.
+                // The version banner is moot while it's unreachable.
                 DaemonDownBanner(onRestart: { appState.restartDaemon() })
                 Divider()
             } else {
@@ -37,13 +49,6 @@ struct MenuBarView: View {
                 // Persistent (no dismiss): a stale daemon should keep nagging.
                 if let daemonVersion = appState.daemonVersionMismatch {
                     DaemonUpdateBanner(daemonVersion: daemonVersion)
-                    Divider()
-                }
-
-                // CLI-hold banner — the app is reflecting a hold set from the
-                // terminal and won't adjust fans until the user selects a profile.
-                if let hold = appState.externalHold {
-                    ExternalHoldBanner(hold: hold)
                     Divider()
                 }
 
@@ -82,8 +87,10 @@ struct MenuBarView: View {
 
                 // Temperatures
                 SectionHeader(title: "TEMPERATURES")
-                TemperatureRow(label: "CPU", value: peakTemp(prefixes: ["TC", "Tp"]), fahrenheit: appState.useFahrenheit)
-                TemperatureRow(label: "GPU", value: peakTemp(prefixes: ["TG", "Tg"]), fahrenheit: appState.useFahrenheit)
+                TemperatureRow(label: "CPU", value: appState.thermalPeaks.cpu, fahrenheit: appState.useFahrenheit,
+                               history: appState.temperatureTrends.cpu)
+                TemperatureRow(label: "GPU", value: appState.thermalPeaks.gpu, fahrenheit: appState.useFahrenheit,
+                               history: appState.temperatureTrends.gpu)
                 TemperatureRow(label: "RAM", value: peakTemp(prefixes: ["TR", "Tm", "TM"]), fahrenheit: appState.useFahrenheit)
                 TemperatureRow(label: "SSD", value: peakTemp(prefixes: ["TH"]), fahrenheit: appState.useFahrenheit)
                 TemperatureRow(label: "Ambient", value: peakTemp(prefixes: ["TA"]), fahrenheit: appState.useFahrenheit)
@@ -106,54 +113,12 @@ struct MenuBarView: View {
                 }
             }
             .disabled(appState.isResettingToAppleDefault)
-            .padding(.horizontal, 12)
 
             Divider().padding(.vertical, 4)
 
-            SectionHeader(title: "SETTINGS")
-            VStack(alignment: .leading, spacing: 4) {
-                LabeledContent("Temperature units") {
-                    Picker("Temperature units", selection: $appState.useFahrenheit) {
-                        Text("°C").tag(false)
-                        Text("°F").tag(true)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .fixedSize()
-                }
-                Picker("Menu bar shows", selection: $appState.menuBarDisplayMode) {
-                    Text("Temperature").tag(MenuBarDisplayMode.temperature)
-                    Text("Fan RPM").tag(MenuBarDisplayMode.fanRPM)
-                    Text("Both").tag(MenuBarDisplayMode.both)
-                }
-                .pickerStyle(.menu)
-                Picker("Auto-revert", selection: $appState.autoRevertDelay) {
-                    ForEach(AutoRevertDelay.allCases, id: \.self) { delay in
-                        Text(delay == .off ? "Off" : "\(delay.rawValue) min").tag(delay)
-                    }
-                }
-                .pickerStyle(.menu)
-                .disabled(appState.isResettingToAppleDefault)
-                .help("Return the app profile to Apple Default without clearing a Terminal hold.")
-                if appState.activeProfile.id == FanProfile.smart.id {
-                    LabeledContent("Smart tuning", value: appState.activeProfile == .smart ? "Built-in" : "smart.json")
-                        .help("Click the Smart row to reload its optional settings file.")
-                }
-                Toggle("Launch at Login", isOn: $appState.launchAtLogin)
-                Toggle("Check for updates", isOn: $appState.checksForUpdates)
-            }
-            .controlSize(.small)
-            .padding(.horizontal, 12)
-
-            Divider().padding(.vertical, 4)
-
-            Button(action: { NSApp.terminate(nil) }) {
-                Text("Quit ThermoControl")
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 12)
-            .padding(.bottom, 10)
+            actionRow("ThermoControl Settings…", shortcut: "⌘,", action: openSettings)
+            actionRow("Quit ThermoControl", shortcut: "⌘Q") { NSApp.terminate(nil) }
+                .padding(.bottom, 7)
         }
         .frame(width: 284)
     }
@@ -161,7 +126,7 @@ struct MenuBarView: View {
     // MARK: - Helpers
 
     private var profileRows: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 1) {
             ForEach(appState.availableProfiles) { profile in
                 let selected = profile.id == appState.activeProfile.id
                 // A selected Apple Default row can still be clicked to release a CLI hold.
@@ -169,8 +134,12 @@ struct MenuBarView: View {
                     appState.selectProfile(profile)
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                        Image(systemName: profileIcon(profile))
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(selected ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                            .frame(width: 26, height: 26)
+                            .background(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.quaternary),
+                                        in: Circle())
                             .accessibilityHidden(true)
                         Text(profileName(profile)).lineLimit(1)
                         Spacer()
@@ -178,14 +147,27 @@ struct MenuBarView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    .padding(.vertical, 2)
-                    .contentShape(Rectangle())
+                    .padding(.vertical, 1)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MenuRowStyle())
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .help(profileHelp(profile))
             }
         }
+    }
+
+    private func actionRow(_ title: String, shortcut: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(shortcut)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, 3)
+        }
+        .buttonStyle(MenuRowStyle())
     }
 
     private var stateIndicator: some View {
@@ -198,8 +180,34 @@ struct MenuBarView: View {
             }
             Text(profileName(appState.activeProfile))
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Text("·").foregroundStyle(.secondary).accessibilityHidden(true)
+            Text(appState.thermalPressure.rawValue)
+                .foregroundStyle(pressureColor)
+                .fixedSize()
+                .accessibilityLabel("Thermal pressure: \(appState.thermalPressure.rawValue)")
         }
         .font(.caption)
+    }
+
+    private var pressureColor: Color {
+        switch appState.thermalPressure {
+        case .nominal, .unknown: return .secondary
+        case .fair: return .yellow
+        case .serious: return .orange
+        case .critical: return .red
+        }
+    }
+
+    private func profileIcon(_ profile: FanProfile) -> String {
+        switch profile.id {
+        case FanProfile.silent.id: return "gearshape"
+        case FanProfile.smart.id: return "sparkles"
+        case FanProfile.balanced.id: return "fan"
+        case FanProfile.performance.id: return "gauge.with.dots.needle.67percent"
+        case FanProfile.max.id: return "wind"
+        default: return "slider.horizontal.3"
+        }
     }
 
     private func profileName(_ profile: FanProfile) -> String {
@@ -244,47 +252,29 @@ struct MenuBarView: View {
 
 // MARK: - Subviews
 
-/// Banner shown when a hold was set from the CLI. Explains what's pinned and how
-/// to release it without needing to know any terminal commands.
-private struct ExternalHoldBanner: View {
-    let hold: DaemonHoldState
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label("Fans held from Terminal", systemImage: "terminal.fill")
-                .font(.caption.bold())
-                .foregroundStyle(.orange)
-
-            Text(describe(hold.command))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Text("Select Apple Default or another profile to release.")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.orange.opacity(0.12))
+private struct MenuRowStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Row(configuration: configuration)
     }
 
-    private func describe(_ command: String?) -> String {
-        let parts = (command ?? "").split(separator: " ").map(String.init)
-        switch parts.first {
-        // Approximate language on purpose: the held value is the fan's TARGET, but the
-        // RPM shown in the fan rows is the actual tach, which hovers ~1% around it. Exact
-        // wording ("pinned to 3500") next to a row reading 3488/3512 looks like a bug.
-        case "max":
-            return "Fans are held at maximum. The app won't adjust them until you take over."
-        case "set" where parts.count > 1:
-            return "Fans are held at about \(parts[1]) RPM. The app won't adjust them until you take over."
-        case "setfan" where parts.count > 2:
-            return "Fan \(parts[1]) is held at about \(parts[2]) RPM. The app won't adjust fans until you take over."
-        default:
-            return "Fans are held manually. The app won't adjust them until you take over."
+    private struct Row: View {
+        let configuration: Configuration
+        @Environment(\.isEnabled) private var isEnabled
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .padding(.horizontal, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .opacity(isEnabled ? 1 : 0.5)
+                .background {
+                    if isEnabled && (hovering || configuration.isPressed) {
+                        RoundedRectangle(cornerRadius: 6).fill(.quaternary)
+                    }
+                }
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
+                .padding(.horizontal, 5)
         }
     }
 }
@@ -433,16 +423,20 @@ private struct TemperatureRow: View {
     let label: String
     let value: Float?
     var fahrenheit: Bool = false
+    var history: TemperatureHistory.Series?
 
     var body: some View {
         HStack {
             Text(label)
                 .foregroundStyle(.secondary)
             Spacer()
+            if let history, let range = history.range {
+                TemperatureSparkline(series: history, range: range, color: value.map(tempColor) ?? .secondary,
+                                     fahrenheit: fahrenheit)
+                    .equatable()
+            }
             if let tempC = value {
-                let display = fahrenheit ? tempC * 9 / 5 + 32 : tempC
-                let unit = fahrenheit ? "F" : "C"
-                Text("\(String(format: "%.1f", display))°\(unit)")
+                Text(displayTemperature(tempC, fahrenheit: fahrenheit))
                     .font(.system(.body, design: .monospaced))
                     .foregroundStyle(tempColor(tempC))
             } else {
@@ -450,6 +444,7 @@ private struct TemperatureRow: View {
                     .foregroundStyle(.tertiary)
             }
         }
+
         .padding(.horizontal, 12)
         .padding(.vertical, 1)
     }
@@ -461,4 +456,47 @@ private struct TemperatureRow: View {
         if temp >= 60 { return .yellow }
         return .primary
     }
+}
+
+private struct TemperatureSparkline: View, Equatable {
+    let series: TemperatureHistory.Series
+    let range: ClosedRange<Float>
+    let color: Color
+    let fahrenheit: Bool
+
+    var body: some View {
+        let summary = "Last 10 min: min \(displayTemperature(range.lowerBound, fahrenheit: fahrenheit)), "
+            + "max \(displayTemperature(range.upperBound, fahrenheit: fahrenheit))"
+        Canvas { context, size in
+            var path = Path()
+            let span = max(range.upperBound - range.lowerBound, 1)
+            let midpoint = (range.lowerBound + range.upperBound) / 2
+            var previousX: Double?
+            for sample in series.points {
+                guard let value = sample.value else {
+                    previousX = nil
+                    continue
+                }
+                let point = CGPoint(x: 1 + (size.width - 2) * sample.x,
+                                    y: size.height / 2 - (size.height - 2) * CGFloat((value - midpoint) / span))
+                if let previousX, sample.x - previousX <= TemperatureHistory.gapFraction {
+                    path.addLine(to: point)
+                } else {
+                    path.move(to: CGPoint(x: point.x - 0.1, y: point.y))
+                    path.addLine(to: point)
+                }
+                previousX = sample.x
+            }
+            context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round))
+        }
+        .frame(width: 60, height: 12)
+        .contentShape(Rectangle())
+        .help(summary)
+        .accessibilityLabel(summary)
+    }
+}
+
+private func displayTemperature(_ celsius: Float, fahrenheit: Bool) -> String {
+    let display = fahrenheit ? celsius * 9 / 5 + 32 : celsius
+    return "\(String(format: "%.1f", display))°\(fahrenheit ? "F" : "C")"
 }

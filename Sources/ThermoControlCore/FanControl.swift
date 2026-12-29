@@ -64,11 +64,8 @@ extension ThermalStatus {
     /// `ThermalMonitor` and the daemon's floor read the identical value; mirroring
     /// can't drift because it's the same code.
     public var safetyPeakTemp: Float {
-        func peak(_ prefixes: [String]) -> Float {
-            temperatures.filter { key, _ in prefixes.contains { key.hasPrefix($0) } }
-                .values.max() ?? 0
-        }
-        return max(peak(["TC", "Tp"]), peak(["TG", "Tg"]))
+        let peaks = ThermalPeaks(temperatures: temperatures)
+        return max(peaks.cpu ?? 0, peaks.gpu ?? 0)
     }
 }
 
