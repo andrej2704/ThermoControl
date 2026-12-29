@@ -168,6 +168,7 @@ public enum FanCommandRouter {
         case .setRPM(let rpm): try fc.setAllFans(rpm: rpm)
         case .setFan(let index, let rpm): try fc.setSpeed(fan: index, rpm: rpm)
         case .resetAuto: try fc.resetAuto()
+        case .releaseAppHold: throw DaemonError.commandFailed("app-only release requires the daemon")
         }
     }
 

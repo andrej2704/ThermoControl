@@ -19,13 +19,14 @@ public enum FanCommand: Equatable {
     case setRPM(Float)
     case setFan(index: Int, rpm: Float)
     case resetAuto
+    case releaseAppHold
 
     /// A hold keeps fans at a manual setting (so an unsupervised one-shot could
     /// be reverted by the watchdog); resetAuto hands control back and isn't held.
     public var isHold: Bool {
         switch self {
         case .setMax, .setRPM, .setFan: return true
-        case .resetAuto: return false
+        case .resetAuto, .releaseAppHold: return false
         }
     }
 
@@ -76,6 +77,8 @@ public final class ThermalMonitor {
     private var lastAppliedRPMPercent: Float = 0
     private var fansCurrentlyRunning = false
     private var sustainedAboveCount = 0
+    private var handbackWatch: HandbackWatch?
+    private var handbackConfirmed = false
 
     // MARK: - Smart Profile State
 
@@ -144,13 +147,16 @@ public final class ThermalMonitor {
     }
 
     /// Update the active profile.
-    public func switchProfile(_ profile: FanProfile) {
+    public func switchProfile(_ profile: FanProfile, confirmHandback: Bool = false) {
         queue.async { [self] in
             activeProfile = profile
             lastAppliedRPMPercent = 0
             fansCurrentlyRunning = false
             sustainedAboveCount = 0
             tickCounter = 0
+            handbackWatch = profile.curve.handsOff && confirmHandback
+                ? HandbackWatch(now: ProcessInfo.processInfo.systemUptime) : nil
+            handbackConfirmed = false
 
             if profile.id == "smart" {
                 // Reset Smart state and reload calibration data
@@ -171,6 +177,10 @@ public final class ThermalMonitor {
     // MARK: - Polling
 
     private func tick() {
+        if activeProfile.curve.handsOff,
+           handbackWatch?.isExpired(now: ProcessInfo.processInfo.systemUptime) == true {
+            endHandbackWatch()
+        }
         guard let status = try? fanControl.status() else { return }
         latestStatus = status
 
@@ -184,8 +194,10 @@ public final class ThermalMonitor {
         }
 
         // Safety override: any sensor > 95°C
-        if maxTemp >= FanProfile.safetyTempThreshold {
+        if maxTemp >= FanProfile.safetyTempThreshold ||
+            (state == .safetyOverride && maxTemp >= FanProfile.safetyTempThreshold - FanProfile.hysteresisDegrees) {
             if state != .safetyOverride {
+                handbackWatch = nil
                 applyCommand(.setMax)
                 state = .safetyOverride
                 fansCurrentlyRunning = true
@@ -317,7 +329,7 @@ public final class ThermalMonitor {
 
         // Below stop threshold and fans running: turn off (with hysteresis)
         if peakTemp < Self.smartStopTemp && fansCurrentlyRunning && rateOfChange() <= 0 {
-            applyCommand(.resetAuto)
+            applyCommand(.releaseAppHold)
             lastAppliedRPMPercent = 0
             fansCurrentlyRunning = false
             state = .idle
@@ -422,14 +434,16 @@ public final class ThermalMonitor {
         let maxRPM = status.fans.first.map { Float($0.maxRPM) } ?? 7826
         let minRPM = status.fans.first.map { Float($0.minRPM) } ?? 2317
 
-        // Hands-off profiles (Silent): don't control fans, just monitor
         if curve.handsOff {
             if fansCurrentlyRunning {
-                applyCommand(.resetAuto)
+                guard peakTemp > 0 else { return }
+                handbackWatch = HandbackWatch(now: ProcessInfo.processInfo.systemUptime)
+                handbackConfirmed = false
                 fansCurrentlyRunning = false
                 lastAppliedRPMPercent = 0
                 state = .idle
             }
+            confirmHandback()
             return
         }
 
@@ -437,7 +451,7 @@ public final class ThermalMonitor {
         guard let rawTarget = curve.targetPercent(at: peakTemp, fansCurrentlyRunning: fansCurrentlyRunning) else {
             // Curve says fans should be off
             if fansCurrentlyRunning {
-                applyCommand(.resetAuto)
+                applyCommand(.releaseAppHold)
                 fansCurrentlyRunning = false
                 lastAppliedRPMPercent = 0
                 state = .idle
@@ -533,6 +547,28 @@ public final class ThermalMonitor {
     }
 
     // MARK: - Helpers
+
+    private func endHandbackWatch() {
+        if !handbackConfirmed {
+            TFLogger.shared.error("Could not confirm Apple fan control within the handback window")
+        }
+        handbackWatch = nil
+    }
+
+    private func confirmHandback() {
+        switch handbackWatch?.poll(now: ProcessInfo.processInfo.systemUptime) {
+        case .check:
+            do {
+                handbackConfirmed = try !fanControl.manualControlEngaged()
+                if !handbackConfirmed { applyCommand(.releaseAppHold) }
+            } catch {
+                handbackConfirmed = false
+                TFLogger.shared.error("Unable to read fan modes during Apple Default handback: \(error)")
+            }
+        case .expired: endHandbackWatch()
+        case .wait, nil: break
+        }
+    }
 
     private func applyCommand(_ command: FanCommand) {
         do {

@@ -116,7 +116,7 @@ public enum DaemonProtocol {
 
 public struct DaemonRequest: Codable, Equatable {
     public enum Verb: String, Codable {
-        case max, auto, set, setfan, status, state, heartbeat, version
+        case max, auto, releaseAppHold, set, setfan, status, state, heartbeat, version
     }
 
     /// Protocol version this client speaks.
@@ -153,6 +153,8 @@ public struct DaemonRequest: Codable, Equatable {
             self.init(verb: .setfan, rpm: Int(rpm), fan: index, oneshot: os)
         case .resetAuto:
             self.init(verb: .auto)
+        case .releaseAppHold:
+            self.init(verb: .releaseAppHold)
         }
     }
 }

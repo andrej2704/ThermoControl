@@ -74,6 +74,7 @@ final class AppState: ObservableObject {
     }
 
     private var monitor: ThermalMonitor?
+    private var automaticReleasePending = false
     private var latestMenuBarTemperature: Float?
     private var updateCheckTask: Task<Void, Never>?
     private var wakeObserver: NSObjectProtocol?
@@ -384,7 +385,7 @@ final class AppState: ObservableObject {
             }
         }
         monitor.onFanCommand = { [weak self] command in
-            Task { @MainActor [weak self] in
+            DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 // Don't fight a CLI hold — the user set it deliberately. Decide on
                 // the main actor where externalHold lives; selecting a profile takes over.
@@ -398,7 +399,15 @@ final class AppState: ObservableObject {
                 // OFF the main thread. During a ramp these fire up to ~10x/sec;
                 // previously each ran a blocking round-trip on the main actor and
                 // starved the run loop (v0.1.7).
-                self.commandPump.submit(command)
+                if command == .releaseAppHold {
+                    guard !self.automaticReleasePending, !self.isResettingToAppleDefault else { return }
+                    self.automaticReleasePending = true
+                    self.commandPump.submit(command) { [weak self] _ in
+                        DispatchQueue.main.async { self?.automaticReleasePending = false }
+                    }
+                } else {
+                    self.commandPump.submit(command)
+                }
             }
         }
         monitor.start()
@@ -442,7 +451,7 @@ final class AppState: ObservableObject {
                 self.externalHold = nil
                 self.activeProfile = .silent
                 self.persistSelectedProfile(FanProfile.silent.id)
-                self.monitor?.switchProfile(.silent)
+                self.monitor?.switchProfile(.silent, confirmHandback: true)
                 TFLogger.shared.profile("Reset to Apple Default")
             }
         }

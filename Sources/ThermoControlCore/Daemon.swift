@@ -664,28 +664,26 @@ public final class DaemonServer {
                 // it. The sleep/guard/continue stay outside — a steady tick allocates
                 // nothing autoreleasable (Date is a value type).
                 autoreleasepool {
-                    DaemonLog.notice("ThermoControl daemon: heartbeat timeout; resetting fans to auto")
                     smcLock.lock()
-                    let resetSucceeded: Bool
+                    defer { smcLock.unlock() }
+                    stateLock.lock()
+                    let stillExpired: Bool
+                    if case .supervised(_, let beat) = hold {
+                        stillExpired = beat == lastBeat
+                    } else {
+                        stillExpired = false
+                    }
+                    stateLock.unlock()
+                    guard stillExpired else { return }
+                    DaemonLog.notice("ThermoControl daemon: heartbeat timeout; resetting fans to auto")
                     do {
                         try fanControl.resetAuto()
-                        resetSucceeded = true
+                        stateLock.lock()
+                        hold = .none
+                        safetySuspended = false
+                        stateLock.unlock()
                     } catch {
                         DaemonLog.error("ThermoControl daemon: watchdog reset failed: \(error), will retry")
-                        resetSucceeded = false
-                    }
-                    smcLock.unlock()
-
-                    // Clear only if the reset worked AND the same supervised hold is
-                    // still current — a new command may have arrived meanwhile. Apple
-                    // now has the fans, so any floor override ends with the hold.
-                    if resetSucceeded {
-                        stateLock.lock()
-                        if case .supervised(_, let beat) = hold, beat == lastBeat {
-                            hold = .none
-                            safetySuspended = false
-                        }
-                        stateLock.unlock()
                     }
                 }
             }
@@ -795,35 +793,40 @@ public final class DaemonServer {
 
         guard let temp = currentSafetyTemp() else { return }
 
-        switch thermalFloor.evaluate(temp: temp, holdCommand: heldCommand, suspended: suspended) {
+        smcLock.lock()
+        defer { smcLock.unlock() }
+        stateLock.lock()
+        let currentCommand = hold.command
+        let currentlySuspended = safetySuspended
+        stateLock.unlock()
+
+        switch thermalFloor.evaluate(temp: temp, holdCommand: currentCommand, suspended: currentlySuspended) {
         case .none:
             return
 
         case .engage:
             // Override the below-max hold to max. Direct SMC write — NEVER recordHold,
             // so the user's command + lastBeat are preserved for restore.
-            smcLock.lock()
-            let ok = (try? fanControl.setMax()) != nil
-            smcLock.unlock()
-            guard ok else { return }
+            do { try fanControl.setMax() } catch {
+                DaemonLog.error("ThermoControl daemon: thermal floor failed to engage: \(error)")
+                return
+            }
             stateLock.lock(); safetySuspended = true; stateLock.unlock()
-            DaemonLog.notice("ThermoControl daemon: thermal floor engaged at \(String(format: "%.1f", temp))°C; fans held at max (was \(heldCommand ?? "none"))")
+            DaemonLog.notice("ThermoControl daemon: thermal floor engaged at \(String(format: "%.1f", temp))°C; fans held at max (was \(currentCommand ?? "none"))")
 
         case .restore:
-            // Re-read the hold at restore time — if none of ours is left to restore,
-            // hand the fans back to Apple's auto control.
-            stateLock.lock()
-            let restoreCommand = hold.command
-            stateLock.unlock()
-            smcLock.lock()
-            if let cmd = restoreCommand {
-                try? applyCommandString(cmd)
-            } else {
-                try? fanControl.resetAuto()
+            do {
+                if let currentCommand {
+                    try applyCommandString(currentCommand)
+                } else {
+                    try fanControl.resetAuto()
+                }
+            } catch {
+                DaemonLog.error("ThermoControl daemon: thermal floor failed to restore: \(error)")
+                return
             }
-            smcLock.unlock()
             stateLock.lock(); safetySuspended = false; stateLock.unlock()
-            DaemonLog.notice("ThermoControl daemon: thermal floor cleared at \(String(format: "%.1f", temp))°C; \(restoreCommand.map { "restored \($0)" } ?? "reset to auto")")
+            DaemonLog.notice("ThermoControl daemon: thermal floor cleared at \(String(format: "%.1f", temp))°C; \(currentCommand.map { "restored \($0)" } ?? "reset to auto")")
         }
     }
 
@@ -967,7 +970,13 @@ public final class DaemonServer {
                 if !isSuspended() { try fanControl.setMax() }
                 recordHold("max")
                 response = .ok()
-            case .auto:
+            case .auto, .releaseAppHold:
+                if request.verb == .releaseAppHold {
+                    stateLock.lock()
+                    let appOwnsHold = hold.snapshot().owner == "app"
+                    stateLock.unlock()
+                    guard appOwnsHold else { response = .ok(); break }
+                }
                 // Exempt from the rate cap. Also the "hand back to Apple's auto curve"
                 // path, so it clears any thermal suspension — Apple's auto handles heat.
                 try fanControl.resetAuto()
