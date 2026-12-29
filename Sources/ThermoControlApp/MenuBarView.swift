@@ -66,6 +66,7 @@ struct MenuBarView: View {
                         Spacer()
                         Text("\(fan.actualRPM) RPM")
                             .monospacedDigit()
+                            .foregroundStyle(.primary)
                         Text(fan.percentOfMaxRPM.map { "\($0)%" } ?? "—")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
@@ -97,7 +98,9 @@ struct MenuBarView: View {
             SectionHeader(title: "PROFILE")
             Group {
                 if appState.availableProfiles.count > FanProfile.menuBarProfiles.count {
-                    ScrollView { profileRows }.frame(height: 148)
+                    ScrollView { profileRows }
+                        .scrollContentBackground(.hidden)
+                        .frame(height: 148)
                 } else {
                     profileRows
                 }
@@ -420,7 +423,7 @@ private struct SectionHeader: View {
     var body: some View {
         Text(title)
             .font(.caption2)
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(.secondary)
             .padding(.horizontal, 12)
             .padding(.bottom, 2)
     }

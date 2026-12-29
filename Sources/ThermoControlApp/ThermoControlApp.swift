@@ -105,17 +105,7 @@ private final class MenuBarController: NSObject, NSWindowDelegate {
         ])
 
         panel.delegate = self
-        let backdrop = NSVisualEffectView()
-        backdrop.material = .menu
-        backdrop.blendingMode = .behindWindow
-        backdrop.state = .active
-        backdrop.wantsLayer = true
-        backdrop.layer?.cornerRadius = 10
-        backdrop.layer?.masksToBounds = true
-        panel.contentView = backdrop
-        hostingView.frame = backdrop.bounds
-        hostingView.autoresizingMask = [.width, .height]
-        backdrop.addSubview(hostingView)
+        panel.host(hostingView)
 
         // @Published notifies before the change, so read the finished snapshot later.
         stateObserver = appState.objectWillChange.sink { [weak self] _ in
