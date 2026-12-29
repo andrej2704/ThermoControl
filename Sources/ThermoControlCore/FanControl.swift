@@ -326,23 +326,26 @@ public final class FanControl {
 
     // MARK: - Reset
 
-    /// Reset all fans to Apple defaults (auto mode, thermalmonitord resumes)
+    /// Return fan modes and Ftst to system control. Leave targets alone:
+    /// a zero target is unsafe if a fan is still in manual mode.
     public func resetAuto() throws {
-        let count = try fanCount()
-
-        for i in 0..<count {
-            let modeKey = SMCFanKey.key(modeKeyTemplate, fan: i)
-            _ = smc.writeKey(modeKey, bytes: [0])
-
-            let targetKey = SMCFanKey.key(SMCFanKey.target, fan: i)
-            _ = smc.writeKey(targetKey, bytes: floatToSMCBytes(0))
-        }
-
-        // Reset Ftst if it exists — thermalmonitord reclaims control
-        if hasFtst {
-            _ = smc.writeKey(SMCFanKey.forceTest, bytes: [0])
+        try Self.releaseFanModes(count: fanCount(), modeKeyTemplate: modeKeyTemplate, hasFtst: hasFtst) {
+            smc.writeKey($0, bytes: [0])
         }
         log("Reset to Apple defaults")
+    }
+
+    static func releaseFanModes(count: Int, modeKeyTemplate: String, hasFtst: Bool,
+                                writeZero: (String) -> Bool) throws {
+        var firstFailure: String?
+        for i in 0..<count {
+            let key = SMCFanKey.key(modeKeyTemplate, fan: i)
+            if !writeZero(key) { firstFailure = firstFailure ?? key }
+        }
+        if hasFtst, !writeZero(SMCFanKey.forceTest) {
+            firstFailure = firstFailure ?? SMCFanKey.forceTest
+        }
+        if let firstFailure { throw ThermoControlError.writeFailed(firstFailure) }
     }
 
     // MARK: - Thermal Sensor Keys
