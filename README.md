@@ -139,6 +139,12 @@ The menu bar panel's **Profile** list shows the current selection in the header.
 
 Under **Settings**, choose **°C** or **°F** and set **Menu bar shows** to **Temperature** (default), **Fan RPM**, or **Both**. The menu bar RPM is the rounded average across fans, including stopped fans; the panel shows each fan separately. Turn on **Launch at Login** to start ThermoControl automatically when you sign in.
 
+**Auto-revert** is off by default. Choose 15, 30, or 60 minutes to switch the app profile to
+**Apple Default** on the first heartbeat after expiry. Selecting a different profile, restoring
+a saved profile on launch, or changing the duration starts a fresh interval. Sleep counts toward
+the interval; if it expires asleep, the app checks after wake. A failed handback leaves the current
+selection in place and retries. The timer never clears a fan hold set from Terminal.
+
 **Check for updates** is on by default and checks [ThermoControl releases](https://github.com/andrej2704/ThermoControl/releases/latest) about once a day. Turn it off in the menu to stop those requests and hide the release banner. To update a source install, run `git pull && ./setup.sh` from your checkout.
 
 ## Security

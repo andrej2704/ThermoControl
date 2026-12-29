@@ -124,6 +124,14 @@ struct MenuBarView: View {
                     Text("Both").tag(MenuBarDisplayMode.both)
                 }
                 .pickerStyle(.menu)
+                Picker("Auto-revert", selection: $appState.autoRevertDelay) {
+                    ForEach(AutoRevertDelay.allCases, id: \.self) { delay in
+                        Text(delay == .off ? "Off" : "\(delay.rawValue) min").tag(delay)
+                    }
+                }
+                .pickerStyle(.menu)
+                .disabled(appState.isResettingToAppleDefault)
+                .help("Return the app profile to Apple Default without clearing a Terminal hold.")
                 if appState.activeProfile.id == FanProfile.smart.id {
                     LabeledContent("Smart tuning", value: appState.activeProfile == .smart ? "Built-in" : "smart.json")
                         .help("Click the Smart row to reload its optional settings file.")

@@ -28,6 +28,17 @@ final class AppState: ObservableObject {
     ) {
         didSet { UserDefaults.standard.set(menuBarDisplayMode.rawValue, forKey: "menuBarDisplayMode") }
     }
+    @Published var autoRevertDelay = AutoRevertDelay(
+        persistedMinutes: UserDefaults.standard.integer(forKey: AppState.autoRevertKey)
+    ) {
+        didSet {
+            guard oldValue != autoRevertDelay else { return }
+            UserDefaults.standard.set(autoRevertDelay.rawValue, forKey: Self.autoRevertKey)
+            armAutoRevert()
+        }
+    }
+    private static let autoRevertKey = "autoRevertMinutes"
+    private var autoRevertDeadline: ContinuousClock.Instant?
     /// Reflects the current SMAppService login-item status so the menu toggle shows the
     /// right state. Initialized from that status as the property's DEFAULT (not reassigned
     /// in init), so `didSet` does NOT fire on launch — reading the state must never
@@ -199,6 +210,7 @@ final class AppState: ObservableObject {
                     let restored = self.restoredProfile()
                     self.activeProfile = restored
                     self.monitor?.switchProfile(restored)
+                    self.armAutoRevert()
                 }
                 // Ordering gate: only now that adopt has applied the launch state
                 // do we start the heartbeat. This makes adopt's externalHold write
@@ -284,6 +296,7 @@ final class AppState: ObservableObject {
                 }
                 // Use the heartbeat as a clock without doing any network I/O on it.
                 self.maybeCheckForUpdate()
+                self.revertProfileIfDue()
             }
         }
         timer.resume()
@@ -453,23 +466,35 @@ final class AppState: ObservableObject {
         return had
     }
 
-    private func resetToAppleDefault() {
+    private func armAutoRevert() {
+        autoRevertDeadline = autoRevertDelay.deadline(for: activeProfile, from: .now)
+    }
+
+    private func revertProfileIfDue() {
+        guard !terminating, !isResettingToAppleDefault,
+              let deadline = autoRevertDeadline, ContinuousClock.now >= deadline else { return }
+        resetToAppleDefault(automatically: true)
+    }
+
+    private func resetToAppleDefault(automatically: Bool = false) {
         isResettingToAppleDefault = true
         // Keep the current selection and any reflected CLI hold until the daemon
         // confirms it has handed control back to macOS.
-        commandPump.submit(.resetAuto) { [weak self] ok in
+        commandPump.submit(automatically ? .releaseAppHold : .resetAuto) { [weak self] ok in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, !self.terminating else { return }
                 self.isResettingToAppleDefault = false
                 guard ok else {
                     TFLogger.shared.error("Reset to Apple Default failed — fans NOT reset")
                     return
                 }
-                self.externalHold = nil
+                // An app-only release can succeed as a no-op while a CLI hold owns the fans.
+                if !automatically { self.externalHold = nil }
                 self.activeProfile = .silent
+                self.armAutoRevert()
                 self.persistSelectedProfile(FanProfile.silent.id)
                 self.monitor?.switchProfile(.silent, confirmHandback: true)
-                TFLogger.shared.profile("Reset to Apple Default")
+                TFLogger.shared.profile(automatically ? "Auto-reverted profile to Apple Default" : "Reset to Apple Default")
             }
         }
     }
@@ -484,6 +509,7 @@ final class AppState: ObservableObject {
         guard profile != activeProfile || externalHold != nil else { return }
         let took = seizeControl()
         activeProfile = profile
+        armAutoRevert()
         persistSelectedProfile(profile.id)
         monitor?.switchProfile(profile)
         TFLogger.shared.profile("Selected: \(profile.name)")
@@ -500,8 +526,8 @@ final class AppState: ObservableObject {
     // MARK: - Profile persistence
 
     /// The user's last explicitly-chosen profile id, so the app reopens to it instead of
-    /// always Apple Default. Written only for explicit selections, never on watchdog,
-    /// thermal-floor, or crash-recovery fan resets.
+    /// always Apple Default. Written for explicit selections and the user's configured
+    /// auto-revert, never on watchdog, thermal-floor, or crash-recovery fan resets.
     private static let selectedProfileKey = "selectedProfile"
 
     private func persistSelectedProfile(_ id: String) {
