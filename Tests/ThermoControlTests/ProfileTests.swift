@@ -27,6 +27,15 @@ struct ProfileTests {
         #expect(FanProfile.selectable(id: nil).id == "silent")
     }
 
+    @Test func menuBarSelectionMatchesRestoredProfile() {
+        let choices = FanProfile.menuBarProfiles
+        #expect(choices.map(\.id) == ["silent", "smart", "balanced", "performance", "max"])
+        for choice in choices {
+            let restored = FanProfile.selectable(id: choice.id)
+            #expect(choices.filter { $0.id == restored.id } == [choice])
+        }
+    }
+
     // MARK: - Built-in Profile Parameters
 
     @Test("Built-in profiles have correct curve parameters")

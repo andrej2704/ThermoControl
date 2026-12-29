@@ -45,11 +45,11 @@ Tools like **Macs Fan Control** and **TG Pro** charge $15–$20 for fan control 
 
 ## Features
 
-- Real-time CPU, GPU, RAM, SSD, and ambient temperatures in the menu bar
+- Live CPU, GPU, RAM, SSD, and ambient temperatures in the menu bar panel, plus RPM and percent of maximum for each fan
 - Five fan profiles with proportional curves (not binary on/off)
 - Thermal logging — CSV + JSON data export with process correlation for research
 - Automatic fan re-apply after sleep/wake
-- Fahrenheit / Celsius toggle
+- Celsius or Fahrenheit, with a fixed-width menu bar readout for temperature, fan RPM, or both
 - Safety override: the background daemon forces fans to maximum if a critical sensor crosses 95°C while a manual hold is keeping them too low — enforced in the daemon, so it works even with the menu bar app closed
 - Crash recovery: the daemon's heartbeat watchdog resets fans to Apple defaults if the app dies, even while a thermal safety override is active. Apple's own fan control takes over, hot or not
 - Temperature anomaly detection: logs instant spikes (>5°C in 2s) and sustained changes (>10°C in 30s) with process capture
@@ -100,7 +100,9 @@ Open ThermoControl from Spotlight, Finder (Applications > ThermoControl), or ter
 open /Applications/ThermoControl.app
 ```
 
-Turn on **Launch at Login** in the menu bar dropdown and it starts automatically on every boot.
+The menu bar panel's **Profile** list shows the current selection in the header. Choose **Apple Default** to return fan control to macOS, or hover over a profile to see how its temperature thresholds work. The app remembers your selection across launches unless a Terminal hold is active.
+
+Under **Settings**, choose **°C** or **°F** and set **Menu bar shows** to **Temperature** (default), **Fan RPM**, or **Both**. The menu bar RPM is the rounded average across fans, including stopped fans; the panel shows each fan separately. Turn on **Launch at Login** to start ThermoControl automatically when you sign in.
 
 **Check for updates** is on by default and checks [ThermoControl releases](https://github.com/andrej2704/ThermoControl/releases/latest) about once a day. Turn it off in the menu to stop those requests and hide the release banner. To update a source install, run `git pull && ./setup.sh` from your checkout.
 
@@ -191,7 +193,7 @@ thermocontrol log --rate 10 --duration 1h --no-expire   # 10Hz for 1 hour, keep 
 
 Fans settle **near** a commanded target rather than exactly on it, so `status` and the menu bar report an RPM slightly above or below what you set — that's the live tach reading, not an error.
 
-Set fans from the terminal and the menu bar app shows a **"Fans held from Terminal"** banner and pauses its automatic control so it won't fight you — press **Default** (or pick a profile) to release the hold.
+Set fans from the terminal and the menu bar app shows a **"Fans held from Terminal"** banner and pauses its automatic control so it won't fight you. Select **Apple Default** (even if it is already selected) to release the hold to macOS, or choose another profile to take over.
 
 ## Compatibility
 

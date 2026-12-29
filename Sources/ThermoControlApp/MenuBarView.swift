@@ -41,8 +41,7 @@ struct MenuBarView: View {
                 }
 
                 // CLI-hold banner — the app is reflecting a hold set from the
-                // terminal and won't adjust fans until the user takes over. The
-                // Default button (or picking a profile) releases it.
+                // terminal and won't adjust fans until the user selects a profile.
                 if let hold = appState.externalHold {
                     ExternalHoldBanner(hold: hold)
                     Divider()
@@ -62,11 +61,17 @@ struct MenuBarView: View {
                 SectionHeader(title: "FANS")
                 ForEach(status.fans, id: \.index) { fan in
                     HStack {
-                        Text("Fan \(fan.index)")
+                        Text(fan.panelName(fanCount: status.fans.count))
                             .foregroundStyle(.secondary)
                         Spacer()
                         Text("\(fan.actualRPM) RPM")
-                            .font(.system(.body, design: .monospaced))
+                            .monospacedDigit()
+                        Text(fan.percentOfMaxRPM.map { "\($0)%" } ?? "—")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(minWidth: 36, alignment: .trailing)
+                            .accessibilityLabel(fan.percentOfMaxRPM.map { "\($0) percent of maximum speed" }
+                                                ?? "Maximum speed unavailable")
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 1)
@@ -89,95 +94,61 @@ struct MenuBarView: View {
 
             Divider().padding(.vertical, 4)
 
-            // Profile picker
             SectionHeader(title: "PROFILE")
-            Picker("Profile", selection: Binding(
-                get: { appState.activeProfile.id },
-                set: { id in
-                    if let profile = FanProfile.builtIn.first(where: { $0.id == id }) {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(FanProfile.menuBarProfiles) { profile in
+                    let selected = profile.id == appState.activeProfile.id
+                    // A selected Apple Default row can still be clicked to release a CLI hold.
+                    Button {
                         appState.selectProfile(profile)
-                    }
-                }
-            )) {
-                ForEach(FanProfile.builtIn) { profile in
-                    HStack {
-                        Text(profile.name)
-                        Spacer()
-                        if !profile.curve.handsOff {
-                            let unit = appState.useFahrenheit ? "F" : "C"
-                            if profile.curve.instantEngage {
-                                // Max: show instant trigger temp
-                                let startC = profile.curve.startTemp
-                                let startDisp = appState.useFahrenheit ? startC * 9 / 5 + 32 : startC
-                                Text("\(Int(startDisp))°\(unit) instant")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            } else {
-                                let startC = profile.curve.startTemp
-                                let ceilC = profile.curve.ceilingTemp
-                                let startDisp = appState.useFahrenheit ? startC * 9 / 5 + 32 : startC
-                                let ceilDisp = appState.useFahrenheit ? ceilC * 9 / 5 + 32 : ceilC
-                                Text("\(Int(startDisp))→\(Int(ceilDisp))°\(unit)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                                .accessibilityHidden(true)
+                            Text(profileName(profile))
+                            Spacer()
+                            Text(profileCaption(profile))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
                     }
-                    .tag(profile.id)
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .help(profileHelp(profile))
                 }
             }
-            .pickerStyle(.inline)
-            .labelsHidden()
+            .disabled(appState.isResettingToAppleDefault)
             .padding(.horizontal, 12)
 
             Divider().padding(.vertical, 4)
 
-            // Quick actions
-            HStack(spacing: 8) {
-                // Toggle-as-button holds the system fill while Smart is the active
-                // profile — Apple draws it, it honors .tint, and it adapts to light/dark.
-                Toggle(isOn: Binding(
-                    get: { appState.activeProfile.id == "smart" },
-                    set: { isOn in
-                        if isOn {
-                            appState.setSmart()
-                        } else {
-                            // Turning Smart off returns fans to Apple's default (Silent),
-                            // same as the Default button. Required so the toggle can turn
-                            // off at all — otherwise `get` stays true and snaps it back on.
-                            appState.resetAuto()
-                        }
+            SectionHeader(title: "SETTINGS")
+            VStack(alignment: .leading, spacing: 4) {
+                LabeledContent("Temperature units") {
+                    Picker("Temperature units", selection: $appState.useFahrenheit) {
+                        Text("°C").tag(false)
+                        Text("°F").tag(true)
                     }
-                )) {
-                    Label("Smart", systemImage: "fan.fill")
-                        .frame(maxWidth: .infinity)
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .fixedSize()
                 }
-                .toggleStyle(.button)
-                .tint(.orange)
-
-                Button(action: { appState.resetAuto() }) {
-                    Label("Default", systemImage: "arrow.counterclockwise")
-                        .frame(maxWidth: .infinity)
+                Picker("Menu bar shows", selection: $appState.menuBarDisplayMode) {
+                    Text("Temperature").tag(MenuBarDisplayMode.temperature)
+                    Text("Fan RPM").tag(MenuBarDisplayMode.fanRPM)
+                    Text("Both").tag(MenuBarDisplayMode.both)
                 }
-                .buttonStyle(.bordered)
+                .pickerStyle(.menu)
+                Toggle("Launch at Login", isOn: $appState.launchAtLogin)
+                Toggle("Check for updates", isOn: $appState.checksForUpdates)
             }
+            .controlSize(.small)
             .padding(.horizontal, 12)
 
             Divider().padding(.vertical, 4)
-
-            // Footer
-            Picker("Menu bar shows", selection: $appState.menuBarDisplayMode) {
-                Text("Temperature").tag(MenuBarDisplayMode.temperature)
-                Text("Fan RPM").tag(MenuBarDisplayMode.fanRPM)
-                Text("Both").tag(MenuBarDisplayMode.both)
-            }
-            .padding(.horizontal, 12)
-            Toggle("°F / °C", isOn: $appState.useFahrenheit)
-                .padding(.horizontal, 12)
-            Toggle("Launch at Login", isOn: $appState.launchAtLogin)
-                .padding(.horizontal, 12)
-            Toggle("Check for updates", isOn: $appState.checksForUpdates)
-                .padding(.horizontal, 12)
 
             Button(action: { NSApp.terminate(nil) }) {
                 Text("Quit ThermoControl")
@@ -185,30 +156,58 @@ struct MenuBarView: View {
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 12)
-            .padding(.top, 4)
             .padding(.bottom, 10)
         }
-        .frame(width: 260)
+        .frame(width: 284)
     }
 
     // MARK: - Helpers
 
-    @ViewBuilder
     private var stateIndicator: some View {
-        switch appState.monitorState {
-        case .safetyOverride:
-            Label("SAFETY", systemImage: "exclamationmark.triangle.fill")
-                .font(.caption)
-                .foregroundStyle(.red)
-        case .active(let name):
-            Label(name, systemImage: "fan.fill")
-                .font(.caption)
-                .foregroundStyle(.orange)
-        case .idle:
-            Label("Idle", systemImage: "fan")
-                .font(.caption)
+        HStack(spacing: 4) {
+            if appState.monitorState == .safetyOverride {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+                    .accessibilityLabel("Thermal safety override active")
+                    .help("Thermal safety override active")
+            }
+            Text(profileName(appState.activeProfile))
                 .foregroundStyle(.secondary)
         }
+        .font(.caption)
+    }
+
+    private func profileName(_ profile: FanProfile) -> String {
+        profile.id == FanProfile.silent.id ? "Apple Default" : profile.name
+    }
+
+    private func profileCaption(_ profile: FanProfile) -> String {
+        let curve = profile.curve
+        if curve.handsOff { return "macOS controls fans" }
+        if profile.id == FanProfile.smart.id { return "Responds to rising heat" }
+        let start = formattedTemperature(curve.startTemp)
+        let percent = Int((curve.maxRPMPercent * 100).rounded())
+        if curve.instantEngage { return "\(percent)% at \(start)" }
+        return "Starts \(start), \(percent)% at \(formattedTemperature(curve.ceilingTemp))"
+    }
+
+    private func profileHelp(_ profile: FanProfile) -> String {
+        let curve = profile.curve
+        if curve.handsOff { return "Returns fan control to macOS." }
+        if profile.id == FanProfile.smart.id {
+            return "Adapts fan speed to temperature and how fast it is rising."
+        }
+        let start = formattedTemperature(curve.startTemp)
+        let duration = Int(curve.sustainedTriggerSec)
+        let percent = Int((curve.maxRPMPercent * 100).rounded())
+        if curve.instantEngage {
+            return "Jumps to \(percent)% speed after \(duration) seconds at or above \(start)."
+        }
+        return "Fans start after \(duration) seconds at or above \(start) and ramp toward \(percent)% speed at \(formattedTemperature(curve.ceilingTemp))."
+    }
+
+    private func formattedTemperature(_ celsius: Float) -> String {
+        appState.useFahrenheit ? "\(Int(celsius * 9 / 5 + 32))°F" : "\(Int(celsius))°C"
     }
 
     private func peakTemp(prefixes: [String]) -> Float? {
@@ -236,7 +235,7 @@ private struct ExternalHoldBanner: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Text("Press Default below (or pick a profile) to release.")
+            Text("Select Apple Default or another profile to release.")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)

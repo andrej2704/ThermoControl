@@ -224,14 +224,11 @@ extension FanProfile {
     )
 
     public static let builtIn: [FanProfile] = [silent, balanced, performance, max]
+    public static let menuBarProfiles: [FanProfile] = [silent, smart, balanced, performance, max]
 
-    /// Resolve a persisted profile id to a known profile for launch restore. Searches the
-    /// built-ins plus Smart (which is surfaced via its own button, so it isn't in
-    /// `builtIn`). Returns Silent when the id is nil (nothing saved) or unrecognized (a
-    /// profile removed or renamed in a later version), so a stale saved id never crashes.
+    /// Resolve a persisted menu bar profile, falling back to Apple Default.
     public static func selectable(id: String?) -> FanProfile {
-        guard let id else { return .silent }
-        return (builtIn + [smart]).first { $0.id == id } ?? .silent
+        menuBarProfiles.first { $0.id == id } ?? .silent
     }
 }
 

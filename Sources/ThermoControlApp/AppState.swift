@@ -12,7 +12,8 @@ import SwiftUI
 @MainActor
 final class AppState: ObservableObject {
     @Published var latestStatus: ThermalStatus?
-    @Published var activeProfile: FanProfile = .silent
+    @Published private(set) var activeProfile: FanProfile = .silent
+    @Published private(set) var isResettingToAppleDefault = false
     @Published var monitorState: MonitorState = .idle
     @Published private(set) var menuBarTemperature: Int?
     @Published var useFahrenheit: Bool = UserDefaults.standard.bool(forKey: "useFahrenheit") {
@@ -370,10 +371,9 @@ final class AppState: ObservableObject {
         guard let fc = try? FanControl() else { return }
 
         let monitor = ThermalMonitor(fanControl: fc, profile: activeProfile)
-        monitor.onUpdate = { [weak self] status, profile, state in
+        monitor.onUpdate = { [weak self] status, _, state in
             Task { @MainActor [weak self] in
                 self?.latestStatus = status
-                self?.activeProfile = profile
                 self?.monitorState = state
                 // Peak across all CPU and GPU sensors for menu bar display
                 let displayPrefixes = ["TC", "Tp", "TG", "Tg"]
@@ -387,9 +387,13 @@ final class AppState: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 // Don't fight a CLI hold — the user set it deliberately. Decide on
-                // the main actor where externalHold lives; the monitor resumes
-                // control when they pick a profile or press Default.
+                // the main actor where externalHold lives; selecting a profile takes over.
                 guard self.externalHold == nil else { return }
+                // Do not enqueue an old profile's ramp behind the user's auto reset.
+                // Safety override uses setMax and must still reach the daemon.
+                if case .setRPM = command, self.isResettingToAppleDefault || self.activeProfile.curve.handsOff {
+                    return
+                }
                 // Hand off to the coalescing pump; the blocking socket write happens
                 // OFF the main thread. During a ramp these fire up to ~10x/sec;
                 // previously each ran a blocking round-trip on the main actor and
@@ -417,53 +421,40 @@ final class AppState: ObservableObject {
     /// Explicit user takeover of any reflected CLI hold. Returns whether one was
     /// active, so the caller can clear the daemon's unsupervised hold (send a
     /// command) rather than leave it orphaned.
-    @discardableResult
     private func seizeControl() -> Bool {
         let had = externalHold != nil
         externalHold = nil
         return had
     }
 
-    func setSmart() {
-        let took = seizeControl()
-        activeProfile = .smart
-        persistSelectedProfile(FanProfile.smart.id)
-        monitor?.switchProfile(.smart)
-        // Taking over a CLI hold: clear it so the unsupervised hold isn't
-        // orphaned; the Smart tick then establishes supervised control. Off-main
-        // one-shot on the pump (never coalesced/reordered).
-        if took { commandPump.submit(.resetAuto) }
-        TFLogger.shared.profile("Smart activated")
-    }
-
-    func resetAuto() {
-        seizeControl()
-        // resetAuto clears any hold (CLI or app) → daemon .none. This is the
-        // no-CLI-knowledge way out of a pinned CLI hold: the Default button, and
-        // the escape for someone with loud fans. Unlike setSmart/selectProfile
-        // (where the monitor keeps working and retries every tick), Default takes
-        // the monitor hands-off — so it must NOT claim success it didn't get.
-        // Send the reset off-main and reflect Silent ONLY once the daemon confirms;
-        // on failure, leave the current profile active (so the monitor keeps trying)
-        // and log it, rather than a false "Silent, handled" over a dead daemon.
+    private func resetToAppleDefault() {
+        isResettingToAppleDefault = true
+        // Keep the current selection and any reflected CLI hold until the daemon
+        // confirms it has handed control back to macOS.
         commandPump.submit(.resetAuto) { [weak self] ok in
             Task { @MainActor in
                 guard let self else { return }
+                self.isResettingToAppleDefault = false
                 guard ok else {
-                    TFLogger.shared.error("Reset to Default failed — daemon unreachable; fans NOT reset")
+                    TFLogger.shared.error("Reset to Apple Default failed — fans NOT reset")
                     return
                 }
+                self.externalHold = nil
                 self.activeProfile = .silent
-                // Default is a deliberate user click, so it persists Silent — but only
-                // here, on the daemon-confirmed success path, never on a failed reset.
                 self.persistSelectedProfile(FanProfile.silent.id)
                 self.monitor?.switchProfile(.silent)
-                TFLogger.shared.profile("Reset to Default (Silent (Apple Default))")
+                TFLogger.shared.profile("Reset to Apple Default")
             }
         }
     }
 
     func selectProfile(_ profile: FanProfile) {
+        guard !isResettingToAppleDefault else { return }
+        if profile.id == FanProfile.silent.id {
+            resetToAppleDefault()
+            return
+        }
+        guard profile.id != activeProfile.id || externalHold != nil else { return }
         let took = seizeControl()
         activeProfile = profile
         persistSelectedProfile(profile.id)
@@ -474,7 +465,7 @@ final class AppState: ObservableObject {
         // a CLI hold (so its unsupervised hold isn't orphaned). Otherwise active
         // profiles let tick() ramp from the current temperature. Off-main one-shot
         // on the pump (never coalesced/reordered).
-        if profile.curve.handsOff || profile.id == "smart" || profile.id == "silent" || took {
+        if profile.curve.handsOff || took {
             commandPump.submit(.resetAuto)
         }
     }
@@ -482,9 +473,8 @@ final class AppState: ObservableObject {
     // MARK: - Profile persistence
 
     /// The user's last explicitly-chosen profile id, so the app reopens to it instead of
-    /// always Silent. Written ONLY on a user click (picker, Smart, Default) via
-    /// `persistSelectedProfile`, never on the monitor's per-tick echo of `activeProfile`
-    /// or on watchdog / thermal-floor / crash-recovery fan resets.
+    /// always Apple Default. Written only for explicit selections, never on watchdog,
+    /// thermal-floor, or crash-recovery fan resets.
     private static let selectedProfileKey = "selectedProfile"
 
     private func persistSelectedProfile(_ id: String) {
