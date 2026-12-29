@@ -77,6 +77,8 @@ public final class ThermalMonitor {
     private var lastAppliedRPMPercent: Float = 0
     private var fansCurrentlyRunning = false
     private var sustainedAboveCount = 0
+    private var fanOffGate = FanOffGate()
+    private var coldReleaseRequested = false
     private var handbackWatch: HandbackWatch?
     private var handbackConfirmed = false
 
@@ -143,7 +145,10 @@ public final class ThermalMonitor {
 
     /// Rebuild the connection's sensor inventory after wake without racing reads.
     public func invalidateHardwareInventory() {
-        queue.async { [self] in fanControl.invalidateSMCKeyInventory() }
+        queue.async { [self] in
+            fanControl.invalidateSMCKeyInventory()
+            fanOffGate = FanOffGate()
+        }
     }
 
     /// Update the active profile.
@@ -153,6 +158,8 @@ public final class ThermalMonitor {
             lastAppliedRPMPercent = 0
             fansCurrentlyRunning = false
             sustainedAboveCount = 0
+            fanOffGate = FanOffGate()
+            coldReleaseRequested = false
             tickCounter = 0
             handbackWatch = profile.curve.handsOff && confirmHandback
                 ? HandbackWatch(now: ProcessInfo.processInfo.systemUptime) : nil
@@ -181,7 +188,10 @@ public final class ThermalMonitor {
            handbackWatch?.isExpired(now: ProcessInfo.processInfo.systemUptime) == true {
             endHandbackWatch()
         }
-        guard let status = try? fanControl.status() else { return }
+        guard let status = try? fanControl.status() else {
+            fanOffGate = FanOffGate()
+            return
+        }
         latestStatus = status
 
         // Peak CPU (TC/Tp) + GPU (TG/Tg) — the shared safety-floor sensor extraction,
@@ -197,6 +207,8 @@ public final class ThermalMonitor {
         if maxTemp >= FanProfile.safetyTempThreshold ||
             (state == .safetyOverride && maxTemp >= FanProfile.safetyTempThreshold - FanProfile.hysteresisDegrees) {
             if state != .safetyOverride {
+                fanOffGate = FanOffGate()
+                coldReleaseRequested = false
                 handbackWatch = nil
                 applyCommand(.setMax)
                 state = .safetyOverride
@@ -447,18 +459,10 @@ public final class ThermalMonitor {
             return
         }
 
-        // Get target from curve (now applies curve shape: easeIn, linear, easeOut, sCurve)
-        guard let rawTarget = curve.targetPercent(at: peakTemp, fansCurrentlyRunning: fansCurrentlyRunning) else {
-            // Curve says fans should be off
-            if fansCurrentlyRunning {
-                applyCommand(.releaseAppHold)
-                fansCurrentlyRunning = false
-                lastAppliedRPMPercent = 0
-                state = .idle
-                TFLogger.shared.fan("Fans off: \(String(format: "%.1f", peakTemp))°C below \(Int(curve.stopTemp))°C [\(activeProfile.name)]")
-            }
-            return
-        }
+        let isReleasing = releaseAfterSustainedCold(peakTemp, stopTemp: curve.stopTemp)
+        guard peakTemp > 0, !isReleasing else { return }
+        let target = curve.targetPercent(at: peakTemp, fansCurrentlyRunning: fansCurrentlyRunning)
+        guard let rawTarget = target ?? (fansCurrentlyRunning ? 0.001 : nil) else { return }
 
         // Sustained trigger: per-profile duration.
         // Converted to tick count at runtime based on tick interval.
@@ -547,6 +551,35 @@ public final class ThermalMonitor {
     }
 
     // MARK: - Helpers
+
+    private func releaseAfterSustainedCold(_ temp: Float, stopTemp: Float) -> Bool {
+        guard fansCurrentlyRunning else { return false }
+        let due = fanOffGate.shouldRelease(temp: temp, stopTemp: stopTemp,
+                                           now: ProcessInfo.processInfo.systemUptime)
+        if temp > stopTemp, coldReleaseRequested {
+            // A queued release may already have landed. Reassert the warm target.
+            coldReleaseRequested = false
+            lastAppliedRPMPercent = 0
+        }
+        guard due else { return coldReleaseRequested }
+        if coldReleaseRequested {
+            do {
+                if try !fanControl.manualControlEngaged() {
+                    fansCurrentlyRunning = false
+                    lastAppliedRPMPercent = 0
+                    coldReleaseRequested = false
+                    state = .idle
+                    TFLogger.shared.fan("Apple fan control confirmed after cooldown [\(activeProfile.name)]")
+                    return true
+                }
+            } catch {
+                TFLogger.shared.error("Could not confirm fan control after cooldown: \(error)")
+            }
+        }
+        coldReleaseRequested = true
+        applyCommand(.releaseAppHold)
+        return true
+    }
 
     private func endHandbackWatch() {
         if !handbackConfirmed {

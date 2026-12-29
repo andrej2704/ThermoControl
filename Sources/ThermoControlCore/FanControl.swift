@@ -313,6 +313,7 @@ public final class FanControl {
                 throw ThermoControlError.readFailed(modeKey)
             }
             if mode == 1 { return true }   // 1 = manual (see fanInfo)
+            guard mode == 0 || mode == 3 else { throw ThermoControlError.readFailed(modeKey) }
         }
         if hasFtst {
             let result = smc.readKey(SMCFanKey.forceTest)
