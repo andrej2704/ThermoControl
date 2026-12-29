@@ -66,6 +66,7 @@ final class AppState: ObservableObject {
 
     private var monitor: ThermalMonitor?
     private var updateCheckTask: Task<Void, Never>?
+    private var wakeObserver: NSObjectProtocol?
     private let executor = PrivilegedExecutor()
     private var heartbeatTimer: DispatchSourceTimer?
     /// Consecutive failed heartbeats, for debouncing `daemonUnreachable`.
@@ -198,6 +199,7 @@ final class AppState: ObservableObject {
     }
 
     deinit {
+        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
         heartbeatTimer?.cancel()
     }
 
@@ -388,6 +390,10 @@ final class AppState: ObservableObject {
         }
         monitor.start()
         self.monitor = monitor
+        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak monitor] _ in monitor?.invalidateHardwareInventory() }
     }
 
     // MARK: - Actions
