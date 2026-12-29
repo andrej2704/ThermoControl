@@ -6,6 +6,7 @@
 //
 
 import AppKit
+import Carbon.HIToolbox
 import Combine
 import SwiftUI
 import ThermoControlCore
@@ -30,6 +31,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarController = MenuBarController()
     }
 
+    func applicationDidResignActive(_ notification: Notification) {
+        menuBarController?.dismissPopover()
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let menuBarController else { return .terminateNow }
         menuBarController.prepareForTermination()
@@ -48,13 +53,16 @@ struct ThermoControlApp: App {
 }
 
 @MainActor
-private final class MenuBarController: NSObject {
+private final class MenuBarController: NSObject, NSPopoverDelegate {
     private let appState = AppState()
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let popover = NSPopover()
     private let badge = StatusBadge()
     private var stateObserver: AnyCancellable?
     private var renderedState: RenderedState?
+    private var localEventMonitor: Any?
+    private var globalEventMonitor: Any?
+    private var spaceObserver: NSObjectProtocol?
 
     func prepareForTermination() { appState.prepareForTermination() }
 
@@ -82,7 +90,9 @@ private final class MenuBarController: NSObject {
             badge.topAnchor.constraint(equalTo: button.topAnchor, constant: 3),
         ])
 
-        popover.behavior = .transient
+        // Let the status button handle its own click without an earlier auto-dismiss.
+        popover.behavior = .applicationDefined
+        popover.delegate = self
         popover.contentViewController = NSHostingController(
             rootView: MenuBarView().environmentObject(appState)
         )
@@ -99,10 +109,60 @@ private final class MenuBarController: NSObject {
     @objc private func togglePopover(_ sender: Any?) {
         guard let button = statusItem.button else { return }
         if popover.isShown {
-            popover.performClose(sender)
+            dismissPopover()
         } else {
+            NSApp.activate()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            guard popover.isShown else { return }
+            popover.contentViewController?.view.window?.makeKey()
+            startDismissalMonitoring()
         }
+    }
+
+    func dismissPopover() {
+        if popover.isShown { popover.close() }
+    }
+
+    private func startDismissalMonitoring() {
+        let mouseDown: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        localEventMonitor = NSEvent.addLocalMonitorForEvents(matching: [mouseDown, .keyDown]) { [weak self] event in
+            guard let self, self.popover.isShown else { return event }
+            if event.type == .keyDown {
+                guard event.keyCode == kVK_Escape else { return event }
+                self.dismissPopover()
+                return nil
+            }
+
+            if let window = event.window {
+                if window === self.statusItem.button?.window { return event }
+                if let popoverWindow = self.popover.contentViewController?.view.window,
+                   window === popoverWindow || window.parent === popoverWindow {
+                    return event
+                }
+            }
+            self.dismissPopover()
+            return event
+        }
+        globalEventMonitor = NSEvent.addGlobalMonitorForEvents(matching: mouseDown) { [weak self] _ in
+            self?.dismissPopover()
+        }
+        if localEventMonitor == nil || globalEventMonitor == nil {
+            TFLogger.shared.error("Could not install all popover dismissal event monitors")
+        }
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.dismissPopover() }
+        }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        if let localEventMonitor { NSEvent.removeMonitor(localEventMonitor) }
+        if let globalEventMonitor { NSEvent.removeMonitor(globalEventMonitor) }
+        if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
+        localEventMonitor = nil
+        globalEventMonitor = nil
+        spaceObserver = nil
     }
 
     private func render() {
