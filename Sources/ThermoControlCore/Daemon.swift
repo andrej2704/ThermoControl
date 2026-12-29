@@ -412,16 +412,16 @@ enum HoldState {
         case .none: return nil
         case .unsupervised(let c), .supervised(let c, _): return c
         }
+    }
 
-        var cliCommand: String? {
-            guard case .unsupervised(let command) = self else { return nil }
-            return command
-        }
+    var cliCommand: String? {
+        guard case .unsupervised(let command) = self else { return nil }
+        return command
+    }
 
-        func wakeReplay(capturedCLICommand: String, safetySuspended: Bool) -> String? {
-            guard cliCommand == capturedCLICommand else { return nil }
-            return safetySuspended ? "max" : capturedCLICommand
-        }
+    func wakeReplay(capturedCLICommand: String, safetySuspended: Bool) -> String? {
+        guard cliCommand == capturedCLICommand else { return nil }
+        return safetySuspended ? "max" : capturedCLICommand
     }
 
     func snapshot(safetySuspended: Bool = false) -> DaemonHoldState {

@@ -14,6 +14,7 @@ public enum ThermoControlError: Error, CustomStringConvertible {
     case unlockFailed(String)
     case readFailed(String)
     case writeFailed(String)
+    case handbackUnconfirmed
     case rpmOutOfRange(requested: Float, min: Float, max: Float)
 
     public var description: String {
@@ -26,6 +27,8 @@ public enum ThermoControlError: Error, CustomStringConvertible {
             return "Failed to read SMC key: \(key)"
         case .writeFailed(let key):
             return "Failed to write SMC key: \(key). Run with sudo."
+        case .handbackUnconfirmed:
+            return "SMC still reports manual fan control after reset."
         case .rpmOutOfRange(let req, let min, let max):
             return "RPM \(Int(req)) is out of range [\(Int(min))–\(Int(max))]"
         }
@@ -139,13 +142,14 @@ public final class FanControl {
 
         let modeKey = SMCFanKey.key(modeKeyTemplate, fan: index)
         let modeResult = smc.readKey(modeKey)
-        let modeValue = modeResult.success && !modeResult.bytes.isEmpty ? modeResult.bytes[0] : 0
+        let modeValue = modeResult.success ? modeResult.bytes.first : nil
         let mode: String
         switch modeValue {
         case 0: mode = "auto"
         case 1: mode = "manual"
         case 3: mode = "system"
-        default: mode = "unknown(\(modeValue))"
+        case let value?: mode = "unknown(\(value))"
+        case nil: mode = "unknown"
         }
 
         return FanInfo(
@@ -333,7 +337,22 @@ public final class FanControl {
         try Self.releaseFanModes(count: fanCount(), modeKeyTemplate: modeKeyTemplate, hasFtst: hasFtst) {
             smc.writeKey($0, bytes: [0])
         }
+        try Self.confirmRelease(readManual: manualControlEngaged) {
+            Thread.sleep(forTimeInterval: 0.1)
+        }
         log("Reset to Apple defaults")
+    }
+
+    static func confirmRelease(readManual: () throws -> Bool, wait: () -> Void) throws {
+        for _ in 0..<2 {
+            do {
+                if try !readManual() { return }
+            } catch {
+                // Firmware can briefly reject reads during mode transitions.
+            }
+            wait()
+        }
+        guard try !readManual() else { throw ThermoControlError.handbackUnconfirmed }
     }
 
     static func releaseFanModes(count: Int, modeKeyTemplate: String, hasFtst: Bool,

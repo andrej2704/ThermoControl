@@ -86,7 +86,7 @@ struct AnomalyGateTests {
     func historyCaps() {
         var gate = AnomalyGate()
         for i in 0..<20 {
-            _ = gate.evaluate(temp: Float(50 + i % 2), at: date(Double(i) * 2))
+            _ = gate.evaluate(temp: Float(50 + i % 2), at: Double(i) * 2)
         }
         #expect(gate.history.count == 15)
     }

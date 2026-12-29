@@ -2,6 +2,20 @@ import Testing
 @testable import ThermoControlCore
 
 struct FanReleaseTests {
+    @Test func releaseWaitsForHardwareAndStopsWithinTheReadBudget() throws {
+        var readings = [true, false]
+        var waits = 0
+        try FanControl.confirmRelease(readManual: { readings.removeFirst() }, wait: { waits += 1 })
+        #expect(readings.isEmpty)
+        #expect(waits == 1)
+
+        waits = 0
+        #expect(throws: ThermoControlError.self) {
+            try FanControl.confirmRelease(readManual: { true }, wait: { waits += 1 })
+        }
+        #expect(waits == 2)
+    }
+
     @Test func rejectedModeStillReleasesOtherFansAndFtstWithoutTouchingTargets() {
         var keys: [String] = []
         #expect(throws: ThermoControlError.self) {
