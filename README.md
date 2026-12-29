@@ -205,6 +205,7 @@ Run `thermocontrol discover` on your machine and [submit a compatibility report]
 
 | Machine | Chip | Status |
 |---|---|---|
+| MacBook Pro 16" (2026, 128GB) | M5 Max | Tested |
 | MacBook Pro 16" (2025) | M5 Max | Tested |
 | Mac Studio (2022) | M2 Ultra | Tested |
 | MacBook Pro 16" (2021) | M1 Max | Tested |
