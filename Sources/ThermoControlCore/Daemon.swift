@@ -400,7 +400,7 @@ public final class DaemonClient {
 /// app hold (reverted if the app stops checking in). These are the two states
 /// the old single `lastHeartbeat: Date?` nil conflated, which is why an app
 /// heartbeat silently re-armed the watchdog against a CLI oneshot hold (v0.1.5).
-private enum HoldState {
+enum HoldState {
     case none
     case unsupervised(command: String)
     case supervised(command: String, lastBeat: Date)
@@ -411,6 +411,16 @@ private enum HoldState {
         switch self {
         case .none: return nil
         case .unsupervised(let c), .supervised(let c, _): return c
+        }
+
+        var cliCommand: String? {
+            guard case .unsupervised(let command) = self else { return nil }
+            return command
+        }
+
+        func wakeReplay(capturedCLICommand: String, safetySuspended: Bool) -> String? {
+            guard cliCommand == capturedCLICommand else { return nil }
+            return safetySuspended ? "max" : capturedCLICommand
         }
     }
 
@@ -875,10 +885,10 @@ public final class DaemonServer {
         fanControl.invalidateSMCKeyInventory()
         smcLock.unlock()
         stateLock.lock()
-        let heldCommand = hold.command
+        let heldCommand = hold.cliCommand
         stateLock.unlock()
         guard let command = heldCommand else {
-            DaemonLog.notice("ThermoControl daemon: woke; no profile to re-apply")
+            DaemonLog.notice("ThermoControl daemon: woke; no CLI hold to re-apply")
             return
         }
 
@@ -888,8 +898,12 @@ public final class DaemonServer {
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2.0) { [self] in
             smcLock.lock()
             defer { smcLock.unlock() }
+            stateLock.lock()
+            let replay = hold.wakeReplay(capturedCLICommand: command, safetySuspended: safetySuspended)
+            stateLock.unlock()
+            guard let replay else { return }
             do {
-                try applyCommandString(command)
+                try applyCommandString(replay)
                 DaemonLog.notice("ThermoControl daemon: re-applied after wake")
             } catch {
                 DaemonLog.error("ThermoControl daemon: wake re-apply failed: \(error)")

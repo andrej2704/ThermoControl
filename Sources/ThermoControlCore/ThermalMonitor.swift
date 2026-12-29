@@ -149,6 +149,8 @@ public final class ThermalMonitor {
         queue.async { [self] in
             fanControl.invalidateSMCKeyInventory()
             fanOffGate = FanOffGate()
+            tempHistory.removeAll()
+            lastAppliedRPMPercent = 0
         }
     }
 
@@ -207,7 +209,7 @@ public final class ThermalMonitor {
         // Safety override: any sensor > 95°C
         if maxTemp >= FanProfile.safetyTempThreshold ||
             (state == .safetyOverride && maxTemp >= FanProfile.safetyTempThreshold - FanProfile.hysteresisDegrees) {
-            if state != .safetyOverride {
+            if state != .safetyOverride || lastAppliedRPMPercent == 0 {
                 fanOffGate = FanOffGate()
                 coldReleaseRequested = false
                 handbackWatch = nil
@@ -339,23 +341,11 @@ public final class ThermalMonitor {
         let minRPM = status.fans.first.map { Float($0.minRPM) } ?? 2317
         let minPct = minRPM / maxRPM
 
-        // Below stop threshold and fans running: turn off (with hysteresis)
-        if peakTemp < Self.smartStopTemp && fansCurrentlyRunning && rateOfChange() <= 0 {
-            applyCommand(.releaseAppHold)
-            lastAppliedRPMPercent = 0
-            fansCurrentlyRunning = false
-            state = .idle
-            TFLogger.shared.fan("Smart fans off: \(String(format: "%.1f", peakTemp))°C below \(Int(Self.smartStopTemp))°C")
-            return
-        }
+        let isReleasing = releaseAfterSustainedCold(peakTemp, stopTemp: Self.smartStopTemp)
+        guard peakTemp > 0, !isReleasing else { return }
 
         // Below floor and fans not running: stay off
         if peakTemp < Self.smartFloor && !fansCurrentlyRunning {
-            return
-        }
-
-        // In hysteresis band (50-53°C): maintain current state
-        if peakTemp >= Self.smartStopTemp && peakTemp < Self.smartFloor && !fansCurrentlyRunning {
             return
         }
 
@@ -371,7 +361,9 @@ public final class ThermalMonitor {
         let rate = rateOfChange()
         var targetPct: Float
 
-        if let cal = calibration, let calPct = cal.fanPercentForTemp(peakTemp) {
+        if peakTemp < Self.smartFloor {
+            targetPct = minPct
+        } else if let cal = calibration, let calPct = cal.fanPercentForTemp(peakTemp) {
             // Calibrated: use machine-specific temp→fan lookup
             targetPct = calPct
 
