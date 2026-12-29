@@ -2,6 +2,17 @@ import Testing
 @testable import ThermoControlCore
 
 struct FanReleaseTests {
+    @Test func allFansSkipUnlockOnlyWhenEveryModeIsManual() throws {
+        let cases: [[UInt8?]] = [[1, 1], [1, 3], [1, nil], [0, 1]]
+        for modes in cases {
+            var unlocks: [Int] = []
+            try FanControl.unlockIfNeeded(count: modes.count, readMode: { modes[$0] }) {
+                unlocks.append($0)
+            }
+            #expect(unlocks == (modes == [1, 1] ? [] : [2]))
+        }
+    }
+
     @Test func releaseWaitsForHardwareAndStopsWithinTheReadBudget() throws {
         var readings = [true, false]
         var waits = 0

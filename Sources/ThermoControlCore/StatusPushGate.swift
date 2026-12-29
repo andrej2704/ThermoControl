@@ -14,13 +14,16 @@ struct StatusPushGate {
     private var lastPushedProfileID: String?
     private var lastPushedState: MonitorState?
 
+    func isDue(now: TimeInterval, profileID: String, state: MonitorState) -> Bool {
+        let cadenceDue = lastPushedAt.map { now - $0 >= 1 } ?? true
+        return cadenceDue || profileID != lastPushedProfileID || state != lastPushedState
+    }
+
     /// Whether this tick should push. `true` when the cadence is due OR the
     /// visible identity (profile, state) changed since the last push — a
     /// switch or a safety transition must not wait out the interval.
     mutating func shouldPush(now: TimeInterval, profileID: String, state: MonitorState) -> Bool {
-        let cadenceDue = lastPushedAt.map { now - $0 >= 1 } ?? true
-        let visibleChange = profileID != lastPushedProfileID || state != lastPushedState
-        guard cadenceDue || visibleChange else { return false }
+        guard isDue(now: now, profileID: profileID, state: state) else { return false }
         lastPushedAt = now
         lastPushedProfileID = profileID
         lastPushedState = state

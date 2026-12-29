@@ -35,7 +35,7 @@ struct TemperatureHistory {
         return Snapshot(cpu: cpu, gpu: gpu)
     }
 
-    struct Snapshot {
+    struct Snapshot: Equatable {
         var cpu = Series()
         var gpu = Series()
     }

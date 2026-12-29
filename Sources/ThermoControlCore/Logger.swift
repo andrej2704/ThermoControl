@@ -35,6 +35,11 @@ enum RootLog {
 
 public final class TFLogger {
     public static let shared = TFLogger()
+    private static let fanDebugLogger = Logger(subsystem: "com.thermocontrol", category: "fan")
+
+    static func fanDebug(_ message: String) {
+        fanDebugLogger.debug("\(message, privacy: .public)")
+    }
 
     /// Where this process's messages go, decided once from its effective user.
     enum Destination: Equatable {

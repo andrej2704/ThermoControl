@@ -254,25 +254,28 @@ extension FanProfile {
     }
 
     public static func loadAll() -> [FanProfile] {
-        loadAll(from: profilesDirectory)
+        loadAll(from: profilesDirectory, diagnostics: .shared)
     }
 
-    static func loadAll(from dir: URL) -> [FanProfile] {
+    static func loadAll(from dir: URL, diagnostics: ProfileLoadDiagnostics) -> [FanProfile] {
         let files: [URL]
         do {
             files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
         } catch {
             if (error as NSError).code != NSFileReadNoSuchFileError || (error as NSError).domain != NSCocoaErrorDomain {
-                TFLogger.shared.error("Couldn't list custom profiles: \(error)")
+                diagnostics.reject(dir, message: "Couldn't list custom profiles: \(error)")
             }
             return menuBarProfiles
         }
+        diagnostics.clear(dir)
 
         var profiles = menuBarProfiles
         for file in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent })
         where file.pathExtension == "json" {
+            var readData: Data?
             do {
                 let data = try readProfileFile(file)
+                readData = data
                 guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                       Set(object.keys) == ["id", "name", "curve"] else {
                     throw ProfileFileError.invalid("expected a fixed-shape profile (id, name, curve)")
@@ -283,8 +286,10 @@ extension FanProfile {
                     throw ProfileFileError.invalid("filename must match the profile id")
                 }
                 profiles.append(profile)
+                diagnostics.clear(file)
             } catch {
-                TFLogger.shared.error("Custom profile \(file.lastPathComponent.debugDescription) rejected: \(error.localizedDescription)")
+                diagnostics.reject(file, data: readData,
+                                   message: "Custom profile \(file.lastPathComponent.debugDescription) rejected: \(error.localizedDescription)")
             }
         }
         return profiles

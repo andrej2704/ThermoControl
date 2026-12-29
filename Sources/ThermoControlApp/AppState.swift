@@ -12,11 +12,23 @@ import SwiftUI
 
 @MainActor
 final class AppState: ObservableObject {
-    @Published var latestStatus: ThermalStatus?
+    private struct MonitorSnapshot: Equatable {
+        var status: ThermalStatus?
+        var state: MonitorState = .idle
+        var peaks = ThermalPeaks(temperatures: [:])
+        var trends = TemperatureHistory.Snapshot()
+        var insight = FanInsight()
+        var profile: FanProfile?
+    }
+
+    @Published private var monitorSnapshot = MonitorSnapshot()
+    var latestStatus: ThermalStatus? { monitorSnapshot.status }
+    var monitorState: MonitorState { monitorSnapshot.state }
+    var thermalPeaks: ThermalPeaks { monitorSnapshot.peaks }
+    var temperatureTrends: TemperatureHistory.Snapshot { monitorSnapshot.trends }
     @Published private(set) var activeProfile: FanProfile = .silent
     let availableProfiles = FanProfile.loadAll()
     @Published private(set) var isResettingToAppleDefault = false
-    @Published var monitorState: MonitorState = .idle
     @Published private(set) var thermalPressure = ThermalPressure(ProcessInfo.processInfo.thermalState)
     @Published private(set) var menuBarTemperature: Int?
     @Published var useFahrenheit: Bool = UserDefaults.standard.bool(forKey: "useFahrenheit") {
@@ -91,11 +103,7 @@ final class AppState: ObservableObject {
     private var terminating = false
     private var automaticReleasePending = false
     private var latestMenuBarTemperature: Float?
-    private(set) var thermalPeaks = ThermalPeaks(temperatures: [:])
     private var temperatureHistory = TemperatureHistory()
-    private(set) var temperatureTrends = TemperatureHistory.Snapshot()
-    private var fanInsight = FanInsight()
-    private var insightProfile: FanProfile?
     private var thermalPressureObserver: AnyCancellable?
     private var updateCheckTask: Task<Void, Never>?
     private var wakeObserver: NSObjectProtocol?
@@ -407,14 +415,12 @@ final class AppState: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let peaks = ThermalPeaks(temperatures: status.temperatures)
-                self.thermalPeaks = peaks
-                if let trends = self.temperatureHistory.record(peaks, at: time) {
-                    self.temperatureTrends = trends
+                let trends = self.temperatureHistory.record(peaks, at: time) ?? self.temperatureTrends
+                let snapshot = MonitorSnapshot(status: status, state: state, peaks: peaks,
+                                               trends: trends, insight: insight, profile: profile)
+                if snapshot != self.monitorSnapshot {
+                    self.monitorSnapshot = snapshot
                 }
-                self.fanInsight = insight
-                self.insightProfile = profile
-                self.latestStatus = status
-                self.monitorState = state
                 self.latestMenuBarTemperature = [peaks.cpu, peaks.gpu].compactMap { $0 }.max()
                 self.publishMenuBarTemperature()
             }
@@ -462,7 +468,7 @@ final class AppState: ObservableObject {
 
     var fanExplanation: String? {
         guard !daemonUnreachable else { return nil }
-        let insight = insightProfile == activeProfile ? fanInsight : FanInsight()
+        let insight = monitorSnapshot.profile == activeProfile ? monitorSnapshot.insight : FanInsight()
         return insight.explanation(state: monitorState, handsOff: activeProfile.curve.handsOff,
                                    hold: externalHold, peaks: thermalPeaks, fahrenheit: useFahrenheit)
     }
@@ -538,7 +544,7 @@ final class AppState: ObservableObject {
         activeProfile = profile
         armAutoRevert()
         persistSelectedProfile(profile.id)
-        monitor?.switchProfile(profile)
+        monitor?.switchProfile(profile, reassertSafetyOverride: took)
         TFLogger.shared.profile("Selected: \(profile.name)")
 
         // Reset to auto when switching to a hands-off profile, OR when taking over

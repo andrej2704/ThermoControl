@@ -76,14 +76,16 @@ private final class MenuBarController: NSObject, NSWindowDelegate {
         window.center()
         return NSWindowController(window: window)
     }()
-    private lazy var hostingView: NSView = {
+    private var panelHostID: UUID?
+
+    private func makeHostingView(id: UUID) -> NSView {
         let view = NSHostingView(
             rootView: MenuBarView(openSettings: { [weak self] in self?.openSettings() })
                 .environmentObject(appState)
                 .fixedSize()
                 .onGeometryChange(for: CGSize.self, of: { $0.size }) { [weak self] size in
                     DispatchQueue.main.async {
-                        guard let self, self.panel.isVisible else { return }
+                        guard let self, self.panel.isVisible, self.panelHostID == id else { return }
                         self.positionPanel(fitting: size)
                     }
                 }
@@ -94,9 +96,10 @@ private final class MenuBarController: NSObject, NSWindowDelegate {
             view.layer?.backgroundColor = NSColor.clear.cgColor
         }
         return view
-    }()
+    }
     private let badge = StatusBadge()
     private var stateObserver: AnyCancellable?
+    private var renderPending = false
     private var renderedState: RenderedState?
     private var localEventMonitor: Any?
     private var globalEventMonitor: Any?
@@ -132,13 +135,10 @@ private final class MenuBarController: NSObject, NSWindowDelegate {
         ])
 
         panel.delegate = self
-        panel.host(hostingView)
 
         // @Published notifies before the change, so read the finished snapshot later.
         stateObserver = appState.objectWillChange.sink { [weak self] _ in
-            DispatchQueue.main.async {
-                self?.render()
-            }
+            self?.scheduleRender()
         }
         render()
     }
@@ -148,13 +148,19 @@ private final class MenuBarController: NSObject, NSWindowDelegate {
         if panel.isVisible {
             dismissPanel()
         } else {
+            let id = UUID()
+            let hostingView = makeHostingView(id: id)
+            panelHostID = id
+            panel.host(hostingView)
             guard positionPanel(fitting: hostingView.fittingSize) else {
+                discardHostingView()
                 TFLogger.shared.error("Could not position menu-bar panel")
                 return
             }
             NSApp.activate()
             panel.makeKeyAndOrderFront(nil)
             guard panel.isVisible else {
+                discardHostingView()
                 TFLogger.shared.error("Could not show menu-bar panel")
                 return
             }
@@ -233,6 +239,7 @@ private final class MenuBarController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        discardHostingView()
         statusItem.button?.highlight(false)
         if let localEventMonitor { NSEvent.removeMonitor(localEventMonitor) }
         if let globalEventMonitor { NSEvent.removeMonitor(globalEventMonitor) }
@@ -240,6 +247,21 @@ private final class MenuBarController: NSObject, NSWindowDelegate {
         localEventMonitor = nil
         globalEventMonitor = nil
         spaceObserver = nil
+    }
+
+    private func discardHostingView() {
+        panelHostID = nil
+        panel.contentView = nil
+    }
+
+    private func scheduleRender() {
+        guard !renderPending else { return }
+        renderPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.renderPending = false
+            self.render()
+        }
     }
 
     private func render() {

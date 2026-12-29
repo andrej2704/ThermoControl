@@ -52,7 +52,7 @@ final class ConnectionServer: @unchecked Sendable {
         self.authorizer = authorizer
         self.maxConnections = maxConnections
         self.maxAcceptsPerEvent = maxAcceptsPerEvent
-        self.rejectionLog = RejectionLogLimiter(now: Date())
+        self.rejectionLog = RejectionLogLimiter(now: .now)
         self.summaryDelay = summaryDelay
         self.log = log
         self.headerDeadline = headerDeadline
@@ -112,7 +112,7 @@ final class ConnectionServer: @unchecked Sendable {
         case .allow:
             return
         }
-        if let line = rejectionLog.record(message, now: Date()) {
+        if let line = rejectionLog.record(message, now: .now) {
             log(line)
         } else if !summaryScheduled {
             summaryScheduled = true

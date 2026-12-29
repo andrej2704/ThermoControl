@@ -122,7 +122,7 @@ struct ProfileTests {
 
         try custom.save(in: dir)
 
-        let loaded = FanProfile.loadAll(from: dir)
+        let loaded = FanProfile.loadAll(from: dir, diagnostics: ProfileLoadDiagnostics { _ in })
         #expect(loaded.map(\.id) == FanProfile.menuBarProfiles.map(\.id) + [custom.id])
         #expect(FanProfile.selectable(id: custom.id, from: loaded) == custom)
         #expect(FanProfile.selectable(id: custom.id, from: FanProfile.menuBarProfiles) == .silent)
@@ -158,7 +158,12 @@ struct ProfileTests {
         object["customCurve2D"] = ["points": []]
         try JSONSerialization.data(withJSONObject: object).write(to: dir.appendingPathComponent("desk.json"))
         try Data(repeating: 32, count: 16_385).write(to: dir.appendingPathComponent("large.json"))
-        #expect(FanProfile.loadAll(from: dir) == FanProfile.menuBarProfiles)
+        var messages: [String] = []
+        let diagnostics = ProfileLoadDiagnostics { messages.append($0) }
+        #expect(FanProfile.loadAll(from: dir, diagnostics: diagnostics) == FanProfile.menuBarProfiles)
+        #expect(messages.count == cases.count + 2)
+        #expect(FanProfile.loadAll(from: dir, diagnostics: diagnostics) == FanProfile.menuBarProfiles)
+        #expect(messages.count == cases.count + 2)
     }
 
     @Test("Custom saves reject unsafe filenames and non-finite curve inputs")
@@ -191,7 +196,10 @@ struct ProfileTests {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: dir) }
         let file = dir.appendingPathComponent("smart.json")
-        #expect(FanProfile.loadSmart(from: file) == .smart)
+        var messages: [String] = []
+        let diagnostics = ProfileLoadDiagnostics { messages.append($0) }
+        #expect(FanProfile.loadSmart(from: file, diagnostics: diagnostics) == .smart)
+        #expect(messages.isEmpty)
         for json in [
             #"{"ceilingTemp":75,"maxRPMPercent":0.5}"#,
             #"{"startTemp":51,"stopTemp":50}"#,
@@ -203,10 +211,31 @@ struct ProfileTests {
             #"{"sustainedTriggerSec": true}"#,
         ] {
             try Data(json.utf8).write(to: file)
-            #expect(FanProfile.loadSmart(from: file) == .smart, "\(json)")
+            let before = messages.count
+            #expect(FanProfile.loadSmart(from: file, diagnostics: diagnostics) == .smart, "\(json)")
+            #expect(FanProfile.loadSmart(from: file, diagnostics: diagnostics) == .smart, "\(json)")
+            #expect(messages.count == before + 1)
         }
         try Data(#"{"ceilingTemp":75}"#.utf8).write(to: file)
-        #expect(FanProfile.loadSmart(from: file).curve.ceilingTemp == 75)
+        #expect(FanProfile.loadSmart(from: file, diagnostics: diagnostics).curve.ceilingTemp == 75)
+    }
+
+    @Test func profileDiagnosticsTrackDistinctErrorsForEachRevision() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("invalid.json")
+        try Data("invalid".utf8).write(to: file)
+        var messages: [String] = []
+        let diagnostics = ProfileLoadDiagnostics { messages.append($0) }
+        for message in ["first", "second", "first"] {
+            diagnostics.reject(file, message: message)
+        }
+        #expect(messages == ["first", "second"])
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)],
+                                              ofItemAtPath: file.path)
+        diagnostics.reject(file, message: "first")
+        #expect(messages == ["first", "second", "first"])
     }
 
     @Test("Safety threshold is 95°C")

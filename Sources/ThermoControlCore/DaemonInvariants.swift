@@ -19,9 +19,9 @@ public struct RateLimiter {
     private let capacity: Double
     private let refillPerSecond: Double
     private var tokens: Double
-    private var last: Date
+    private var last: ContinuousClock.Instant
 
-    public init(capacity: Double = 20, refillPerSecond: Double = 10, now: Date) {
+    public init(capacity: Double = 20, refillPerSecond: Double = 10, now: ContinuousClock.Instant) {
         self.capacity = capacity
         self.refillPerSecond = refillPerSecond
         self.tokens = capacity
@@ -29,8 +29,8 @@ public struct RateLimiter {
     }
 
     /// Refill for elapsed time, then consume one token if available.
-    public mutating func allow(now: Date) -> Bool {
-        let elapsed = max(0, now.timeIntervalSince(last))
+    public mutating func allow(now: ContinuousClock.Instant) -> Bool {
+        let elapsed = max(0, last.duration(to: now) / .seconds(1))
         last = now
         tokens = min(capacity, tokens + elapsed * refillPerSecond)
         guard tokens >= 1 else { return false }
@@ -114,10 +114,10 @@ public enum StartupFanReconcile {
 /// the safe default even on a hot machine, so a dead app's hold is always handed
 /// back to it.
 public enum HeartbeatWatchdog {
-    public static let timeout: TimeInterval = 15
+    public static let timeout: Duration = .seconds(15)
 
-    public static func revertsHold(lastBeat: Date, now: Date) -> Bool {
-        now.timeIntervalSince(lastBeat) > timeout
+    public static func revertsHold(lastBeat: ContinuousClock.Instant, now: ContinuousClock.Instant) -> Bool {
+        lastBeat.duration(to: now) > timeout
     }
 }
 
@@ -205,12 +205,12 @@ struct RejectionLogLimiter {
     private var limiter: RateLimiter
     private(set) var suppressed = 0
 
-    init(now: Date) {
+    init(now: ContinuousClock.Instant) {
         limiter = RateLimiter(capacity: 5, refillPerSecond: 1.0 / 60, now: now)
     }
 
     /// The line to log for this rejection, or nil when it's suppressed.
-    mutating func record(_ message: String, now: Date) -> String? {
+    mutating func record(_ message: String, now: ContinuousClock.Instant) -> String? {
         guard limiter.allow(now: now) else {
             suppressed += 1
             return nil

@@ -6,7 +6,7 @@ struct FanWakeTests {
     @Test func delayedWakeReplayNeverRestoresReleasedReplacedOrSupervisedHold() {
         let command = "set 3000"
         let replaced: [HoldState] = [.none, .unsupervised(command: "max"),
-                                     .supervised(command: command, lastBeat: Date())]
+                                     .supervised(command: command, lastBeat: .now)]
         for hold in replaced {
             #expect(hold.wakeReplay(capturedCLICommand: command, safetySuspended: false) == nil)
         }

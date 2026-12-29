@@ -347,10 +347,12 @@ struct DaemonLifecycleTests {
 
     @Test("The watchdog reverts an app hold only after 15s of silence")
     func watchdogTimeout() {
-        let beat = Date(timeIntervalSince1970: 1_000_000)
-        #expect(!HeartbeatWatchdog.revertsHold(lastBeat: beat, now: beat.addingTimeInterval(15)))
-        #expect(HeartbeatWatchdog.revertsHold(lastBeat: beat, now: beat.addingTimeInterval(15.1)))
-        #expect(!HeartbeatWatchdog.revertsHold(lastBeat: beat, now: beat.addingTimeInterval(5)))
+        let beat = ContinuousClock.now
+        let expiredAt = beat.advanced(by: .milliseconds(15_001))
+        #expect(!HeartbeatWatchdog.revertsHold(lastBeat: beat, now: beat.advanced(by: .seconds(15))))
+        #expect(HeartbeatWatchdog.revertsHold(lastBeat: beat, now: expiredAt))
+        let refreshed = beat.advanced(by: .seconds(5))
+        #expect(!HeartbeatWatchdog.revertsHold(lastBeat: refreshed, now: expiredAt))
     }
 
     // MARK: Old daemon log folder

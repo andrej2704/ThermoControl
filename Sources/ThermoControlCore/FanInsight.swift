@@ -1,6 +1,6 @@
 import Foundation
 
-public struct FanInsight {
+public struct FanInsight: Equatable {
     public let targetFraction: Float?
     public let temperatureRate: Float?
 
@@ -37,7 +37,7 @@ public struct FanInsight {
     }
 }
 
-public struct ThermalPeaks {
+public struct ThermalPeaks: Equatable {
     public let cpu: Float?
     public let gpu: Float?
 
@@ -54,6 +54,8 @@ public struct ThermalPeaks {
         self.cpu = cpu
         self.gpu = gpu
     }
+
+    var safetyPeak: Float { max(cpu ?? 0, gpu ?? 0) }
 
     var driving: (label: String, value: Float)? {
         if let cpu, cpu >= (gpu ?? cpu), cpu > 0 { return ("CPU", cpu) }

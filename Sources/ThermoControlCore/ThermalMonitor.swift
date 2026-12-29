@@ -69,10 +69,13 @@ public final class ThermalMonitor {
     private var statusPushGate = StatusPushGate()
 
     private var tickCounter = 0
+    private var fanLimits: (min: Float, max: Float)?
+    private var statusReadFailed = false
 
     // MARK: - Fan State
 
     private var lastAppliedRPMPercent: Float = 0
+    private var safetyOverride = SafetyOverrideGate()
     private var fansCurrentlyRunning = false
     private var sustainedAboveCount = 0
     private var fanOffGate = FanOffGate()
@@ -149,6 +152,9 @@ public final class ThermalMonitor {
     public func invalidateHardwareInventory() {
         queue.async { [self] in
             fanControl.invalidateSMCKeyInventory()
+            fanLimits = nil
+            statusPushGate = StatusPushGate()
+            safetyOverride.resetPendingTicks()
             fanOffGate = FanOffGate()
             tempHistory.removeAll()
             smartRamp = SmartRamp()
@@ -157,11 +163,18 @@ public final class ThermalMonitor {
     }
 
     /// Update the active profile.
-    public func switchProfile(_ profile: FanProfile, confirmHandback: Bool = false) {
+    public func switchProfile(_ profile: FanProfile, confirmHandback: Bool = false,
+                              reassertSafetyOverride: Bool = false) {
         queue.async { [self] in
             activeProfile = profile
-            lastAppliedRPMPercent = 0
-            fansCurrentlyRunning = false
+            if state != .safetyOverride {
+                lastAppliedRPMPercent = 0
+                fansCurrentlyRunning = false
+                state = .idle
+            } else if confirmHandback || reassertSafetyOverride {
+                // Handback or CLI takeover clears the old hold, not the hot episode.
+                lastAppliedRPMPercent = 0
+            }
             sustainedAboveCount = 0
             fanOffGate = FanOffGate()
             coldReleaseRequested = false
@@ -182,8 +195,6 @@ public final class ThermalMonitor {
                     calibration = loaded
                 }
             }
-
-            state = .idle
         }
     }
 
@@ -194,25 +205,22 @@ public final class ThermalMonitor {
            handbackWatch?.isExpired(now: ProcessInfo.processInfo.systemUptime) == true {
             endHandbackWatch()
         }
-        guard let status = try? fanControl.status() else {
-            fanOffGate = FanOffGate()
-            return
-        }
-        latestStatus = status
-
-        // Peak CPU (TC/Tp) + GPU (TG/Tg) — the shared safety-floor sensor extraction,
-        // so the client monitor and the daemon's floor read the identical value.
-        let maxTemp = status.safetyPeakTemp
+        let temperatures = fanControl.readTemperatures(FanControl.safetyTempKeys)
+        let maxTemp = ThermalPeaks(temperatures: temperatures).safetyPeak
+        let monitorDue = tickCounter % Self.monitorCadence == 0
+        let now = ProcessInfo.processInfo.systemUptime
+        let snapshotDue = monitorDue || statusPushGate.isDue(now: now, profileID: activeProfile.id, state: state)
+        let snapshot = snapshotDue ? readStatus(temperatures) : nil
+        defer { tickCounter += 1 }
 
         // Monitor cadence: process capture + anomaly detection (every 2 seconds)
-        if tickCounter % Self.monitorCadence == 0 {
+        if monitorDue, let status = snapshot {
             monitorTick(status: status, maxTemp: maxTemp)
         }
 
-        // Safety override: any sensor > 95°C
-        if maxTemp >= FanProfile.safetyTempThreshold ||
-            (state == .safetyOverride && maxTemp >= FanProfile.safetyTempThreshold - FanProfile.hysteresisDegrees) {
-            if state != .safetyOverride || lastAppliedRPMPercent == 0 {
+        let wasOverridden = state == .safetyOverride
+        if safetyOverride.shouldOverride(peakTemp: maxTemp, alreadyActive: wasOverridden) {
+            if !wasOverridden || lastAppliedRPMPercent == 0 {
                 fanOffGate = FanOffGate()
                 coldReleaseRequested = false
                 handbackWatch = nil
@@ -220,19 +228,15 @@ public final class ThermalMonitor {
                 state = .safetyOverride
                 fansCurrentlyRunning = true
                 lastAppliedRPMPercent = 1.0
-                TFLogger.shared.safety("Override triggered: \(String(format: "%.1f", maxTemp))°C — fans maxed")
+                if !wasOverridden {
+                    TFLogger.shared.safety("Override triggered: \(String(format: "%.1f", maxTemp))°C — fans maxed")
+                }
             }
-            publishStatusIfNeeded(status)
-            tickCounter += 1
+            publishStatusIfNeeded(snapshot, attempted: snapshotDue, temperatures: temperatures)
             return
         }
 
-        // Clear safety override with hysteresis
-        if state == .safetyOverride
-            && maxTemp < FanProfile.safetyTempThreshold - FanProfile.hysteresisDegrees
-        {
-            state = .idle
-        }
+        if wasOverridden { state = .idle }
 
         // Sustained trigger: track consecutive ticks above start threshold.
         // Per-profile duration — converted to tick count at runtime.
@@ -245,14 +249,12 @@ public final class ThermalMonitor {
 
         // Profile-specific logic
         if activeProfile.id == "smart" {
-            tickSmart(status: status, peakTemp: maxTemp)
+            tickSmart(peakTemp: maxTemp)
         } else {
-            tickCurve(status: status, peakTemp: maxTemp)
+            tickCurve(peakTemp: maxTemp)
         }
 
-        publishStatusIfNeeded(status)
-
-        tickCounter += 1
+        publishStatusIfNeeded(snapshot, attempted: snapshotDue, temperatures: temperatures)
     }
 
     // MARK: - Monitor Cadence (every 2 seconds)
@@ -325,7 +327,7 @@ public final class ThermalMonitor {
 
     // MARK: - Smart Profile
 
-    private func tickSmart(status: ThermalStatus, peakTemp: Float) {
+    private func tickSmart(peakTemp: Float) {
         let curve = activeProfile.curve
         // Sample temperature history at monitor cadence (2s) for stable rate-of-change
         if tickCounter % Self.monitorCadence == 0 {
@@ -333,9 +335,7 @@ public final class ThermalMonitor {
             if tempHistory.count > 4 { tempHistory.removeFirst() }
         }
 
-        let maxRPM = status.fans.first.map { Float($0.maxRPM) } ?? 7826
-        let minRPM = status.fans.first.map { Float($0.minRPM) } ?? 2317
-        guard maxRPM > 0, minRPM > 0, minRPM <= maxRPM else { return }
+        guard let (minRPM, maxRPM) = fanLimits, minRPM > 0 else { return }
         let minPct = minRPM / maxRPM
 
         let isReleasing = releaseAfterSustainedCold(peakTemp, stopTemp: curve.stopTemp)
@@ -416,10 +416,8 @@ public final class ThermalMonitor {
 
     // MARK: - Curve-Based Profiles
 
-    private func tickCurve(status: ThermalStatus, peakTemp: Float) {
+    private func tickCurve(peakTemp: Float) {
         let curve = activeProfile.curve
-        let maxRPM = status.fans.first.map { Float($0.maxRPM) } ?? 7826
-        let minRPM = status.fans.first.map { Float($0.minRPM) } ?? 2317
 
         if curve.handsOff {
             if fansCurrentlyRunning {
@@ -438,6 +436,7 @@ public final class ThermalMonitor {
         guard peakTemp > 0, !isReleasing else { return }
         let target = curve.targetPercent(at: peakTemp, fansCurrentlyRunning: fansCurrentlyRunning)
         guard let rawTarget = target ?? (fansCurrentlyRunning ? 0.001 : nil) else { return }
+        guard let (minRPM, maxRPM) = fanLimits else { return }
 
         // Sustained trigger: per-profile duration.
         // Converted to tick count at runtime based on tick interval.
@@ -527,9 +526,29 @@ public final class ThermalMonitor {
 
     // MARK: - Helpers
 
-    private func publishStatusIfNeeded(_ status: ThermalStatus) {
-        if statusPushGate.shouldPush(now: ProcessInfo.processInfo.systemUptime,
-                                     profileID: activeProfile.id, state: state) {
+    private func readStatus(_ temperatures: [String: Float]) -> ThermalStatus? {
+        do {
+            let status = try fanControl.status(safetyTemperatures: temperatures)
+            statusReadFailed = false
+            latestStatus = status
+            if fanLimits == nil {
+                let minRPM = Float(status.fans.first?.minRPM ?? 2317)
+                let maxRPM = Float(status.fans.first?.maxRPM ?? 7826)
+                if maxRPM > 0, minRPM <= maxRPM { fanLimits = (minRPM, maxRPM) }
+            }
+            return status
+        } catch {
+            if !statusReadFailed {
+                TFLogger.shared.error("Could not read thermal status: \(error)")
+                statusReadFailed = true
+            }
+            return nil
+        }
+    }
+
+    private func publishStatusIfNeeded(_ snapshot: ThermalStatus?, attempted: Bool, temperatures: [String: Float]) {
+        if statusPushGate.shouldPush(now: ProcessInfo.processInfo.systemUptime, profileID: activeProfile.id, state: state),
+           let status = attempted ? snapshot : readStatus(temperatures) {
             let fan = status.fans.first
             let maxRPM = Float(fan?.maxRPM ?? 7826)
             let minRPM = Float(fan?.minRPM ?? 2317)

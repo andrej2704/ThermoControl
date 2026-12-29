@@ -44,11 +44,11 @@ public struct FanInfo {
     public let mode: String
 }
 
-public struct ThermalStatus: Encodable {
+public struct ThermalStatus: Encodable, Equatable {
     public let fans: [FanStatus]
     public let temperatures: [String: Float]
 
-    public struct FanStatus: Encodable {
+    public struct FanStatus: Encodable, Equatable {
         public let index: Int
         public let actualRPM: Int
         public let targetRPM: Int
@@ -64,8 +64,7 @@ extension ThermalStatus {
     /// `ThermalMonitor` and the daemon's floor read the identical value; mirroring
     /// can't drift because it's the same code.
     public var safetyPeakTemp: Float {
-        let peaks = ThermalPeaks(temperatures: temperatures)
-        return max(peaks.cpu ?? 0, peaks.gpu ?? 0)
+        ThermalPeaks(temperatures: temperatures).safetyPeak
     }
 }
 
@@ -88,6 +87,7 @@ public final class FanControl {
     /// and the CLI as the user; the unified log when running as root). The daemon
     /// sets this so its lines carry the daemon's own prefix.
     var logSink: ((String) -> Void)?
+    var debugLogSink: ((String) -> Void)?
 
     public init() throws {
         guard let connection = SMCConnection() else {
@@ -134,14 +134,9 @@ public final class FanControl {
     public func fanInfo(_ index: Int) throws -> FanInfo {
         let actual = readFanFloat(index, template: SMCFanKey.actual)
         let target = readFanFloat(index, template: SMCFanKey.target)
-        let minimum = readFanFloat(index, template: SMCFanKey.minimum)
-        let maximum = readFanFloat(index, template: SMCFanKey.maximum)
-
-        let modeKey = SMCFanKey.key(modeKeyTemplate, fan: index)
-        let modeResult = smc.readKey(modeKey)
-        let modeValue = modeResult.success ? modeResult.bytes.first : nil
+        let limits = fanLimits(index)
         let mode: String
-        switch modeValue {
+        switch readFanMode(index) {
         case 0: mode = "auto"
         case 1: mode = "manual"
         case 3: mode = "system"
@@ -153,10 +148,20 @@ public final class FanControl {
             index: index,
             actualRPM: actual,
             targetRPM: target,
-            minRPM: minimum,
-            maxRPM: maximum,
+            minRPM: limits.min,
+            maxRPM: limits.max,
             mode: mode
         )
+    }
+
+    func fanLimits(_ index: Int) -> (min: Float, max: Float) {
+        (readFanFloat(index, template: SMCFanKey.minimum),
+         readFanFloat(index, template: SMCFanKey.maximum))
+    }
+
+    private func readFanMode(_ index: Int) -> UInt8? {
+        let result = smc.readKey(SMCFanKey.key(modeKeyTemplate, fan: index))
+        return result.success ? result.bytes.first : nil
     }
 
     // MARK: - Unlock
@@ -238,7 +243,7 @@ public final class FanControl {
             guard smc.writeKey(targetKey, bytes: floatToSMCBytes(maxRPM)) else {
                 throw ThermoControlError.writeFailed(targetKey)
             }
-            log("Set fan \(i) to max (\(Int(maxRPM)) RPM)")
+            logDebug("Set fan \(i) to max (\(Int(maxRPM)) RPM)")
         }
     }
 
@@ -268,7 +273,7 @@ public final class FanControl {
         guard smc.writeKey(targetKey, bytes: floatToSMCBytes(rpm)) else {
             throw ThermoControlError.writeFailed(targetKey)
         }
-        log("Set fan \(index) to \(Int(rpm)) RPM")
+        logDebug("Set fan \(index) to \(Int(rpm)) RPM")
     }
 
     /// Set all fans to a specific RPM
@@ -276,26 +281,33 @@ public final class FanControl {
         let count = try fanCount()
 
         // Validate against first fan's limits
-        let info = try fanInfo(0)
-        if info.minRPM > 0 && rpm < info.minRPM {
+        let limits = fanLimits(0)
+        if limits.min > 0 && rpm < limits.min {
             throw ThermoControlError.rpmOutOfRange(
-                requested: rpm, min: info.minRPM, max: info.maxRPM
+                requested: rpm, min: limits.min, max: limits.max
             )
         }
-        if info.maxRPM > 0 && rpm > info.maxRPM {
+        if limits.max > 0 && rpm > limits.max {
             throw ThermoControlError.rpmOutOfRange(
-                requested: rpm, min: info.minRPM, max: info.maxRPM
+                requested: rpm, min: limits.min, max: limits.max
             )
         }
 
-        try unlockFans(count: count)
+        try Self.unlockIfNeeded(count: count, readMode: readFanMode, unlock: unlockFans)
 
         for i in 0..<count {
             let targetKey = SMCFanKey.key(SMCFanKey.target, fan: i)
             guard smc.writeKey(targetKey, bytes: floatToSMCBytes(rpm)) else {
                 throw ThermoControlError.writeFailed(targetKey)
             }
-            log("Set fan \(i) to \(Int(rpm)) RPM")
+            logDebug("Set fan \(i) to \(Int(rpm)) RPM")
+        }
+    }
+
+    static func unlockIfNeeded(count: Int, readMode: (Int) -> UInt8?,
+                               unlock: (Int) throws -> Void) throws {
+        if (0..<count).contains(where: { readMode($0) != 1 }) {
+            try unlock(count)
         }
     }
 
@@ -404,8 +416,20 @@ public final class FanControl {
 
     /// The CPU (TC/Tp) and GPU (TG/Tg) subset the thermal safety floor watches —
     /// derived from `thermalKeys` so it can't drift from what `status()` reports.
-    public static let safetyTempKeys: [String] =
-        thermalKeys.filter { key in ["TC", "Tp", "TG", "Tg"].contains { key.hasPrefix($0) } }
+    public static let safetyTempKeys: [String] = thermalKeys.filter(isSafetyTempKey)
+    private static let otherTempKeys = thermalKeys.filter { !isSafetyTempKey($0) }
+
+    private static func isSafetyTempKey(_ key: String) -> Bool {
+        ["TC", "Tp", "TG", "Tg"].contains { key.hasPrefix($0) }
+    }
+
+    func readTemperatures(_ keys: [String]) -> [String: Float] {
+        var temperatures: [String: Float] = [:]
+        for key in keys {
+            if let value = readTemp(key) { temperatures[key] = value }
+        }
+        return temperatures
+    }
 
     /// Read one temperature key, decoding by returned size (flt 4-byte or ioft 8-byte).
     /// nil if absent, wrong size, or out of the sane 0–150°C range. Does NOT lock — the
@@ -430,6 +454,11 @@ public final class FanControl {
 
     /// Read current fan speeds and temperatures
     public func status() throws -> ThermalStatus {
+        try status(safetyTemperatures: nil)
+    }
+
+    /// Reuse the current control tick's CPU/GPU readings when building a full snapshot.
+    func status(safetyTemperatures: [String: Float]?) throws -> ThermalStatus {
         let count = try fanCount()
         var fans: [ThermalStatus.FanStatus] = []
 
@@ -445,17 +474,8 @@ public final class FanControl {
             ))
         }
 
-        // Probe temperature keys across all known Apple Silicon generations.
-        // Keys that don't exist on a given machine are skipped automatically.
-        // Labels use the raw SMC key name — no assumptions about what a key
-        // means on hardware we haven't verified.
-        // Probe every known thermal key (flt/ioft decoded by size in readTemp). Keys
-        // that don't exist on this machine return nil and are skipped.
-        var temps: [String: Float] = [:]
-        for key in Self.thermalKeys {
-            if let t = readTemp(key) { temps[key] = t }
-        }
-
+        var temps = readTemperatures(safetyTemperatures == nil ? Self.thermalKeys : Self.otherTempKeys)
+        if let safetyTemperatures { temps.merge(safetyTemperatures) { _, sampled in sampled } }
         return ThermalStatus(fans: fans, temperatures: temps)
     }
 
@@ -506,6 +526,10 @@ public final class FanControl {
 
     private func log(_ message: String) {
         Self.deliver(message, to: logSink) { TFLogger.shared.fan($0) }
+    }
+
+    private func logDebug(_ message: String) {
+        Self.deliver(message, to: debugLogSink, fallback: TFLogger.fanDebug)
     }
 
     /// Send to `sink` when set, otherwise to `fallback`. The fallback runs only

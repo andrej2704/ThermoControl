@@ -3,16 +3,24 @@ import Foundation
 extension FanProfile {
     public static func loadSmart() -> FanProfile {
         let url = profilesDirectory.deletingLastPathComponent().appendingPathComponent("smart.json")
-        return loadSmart(from: url)
+        return loadSmart(from: url, diagnostics: .shared)
     }
 
-    static func loadSmart(from url: URL) -> FanProfile {
+    static func loadSmart(from url: URL, diagnostics: ProfileLoadDiagnostics) -> FanProfile {
+        var readData: Data?
         do {
-            return try configuredSmart(from: readProfileFile(url))
+            let data = try readProfileFile(url)
+            readData = data
+            let profile = try configuredSmart(from: data)
+            diagnostics.clear(url)
+            return profile
         } catch {
             let fileError = error as NSError
             if fileError.domain != NSCocoaErrorDomain || fileError.code != NSFileReadNoSuchFileError {
-                TFLogger.shared.error("smart.json ignored: \(error.localizedDescription); using built-in Smart")
+                diagnostics.reject(url, data: readData,
+                                   message: "smart.json ignored: \(error.localizedDescription); using built-in Smart")
+            } else {
+                diagnostics.clear(url)
             }
             return .smart
         }

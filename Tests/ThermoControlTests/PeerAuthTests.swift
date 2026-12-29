@@ -356,7 +356,7 @@ extension SocketSuites {
 
         @Test("1000 rejections in one window: 5 lines, then one summary with the right count")
         func logBoundSummary() {
-            let t0 = Date(timeIntervalSince1970: 1_000_000)
+            let t0 = ContinuousClock.now
             var limiter = RejectionLogLimiter(now: t0)
             var lines = 0
             for _ in 0..<1000 {
@@ -370,11 +370,11 @@ extension SocketSuites {
 
         @Test("The suppressed count rides on the next line that gets through")
         func logBoundCarryForward() {
-            let t0 = Date(timeIntervalSince1970: 1_000_000)
+            let t0 = ContinuousClock.now
             var limiter = RejectionLogLimiter(now: t0)
             for _ in 0..<1000 { _ = limiter.record("rejected", now: t0) }
-            #expect(limiter.record("rejected", now: t0.addingTimeInterval(30)) == nil)   // no token yet
-            #expect(limiter.record("rejected", now: t0.addingTimeInterval(61))
+            #expect(limiter.record("rejected", now: t0.advanced(by: .seconds(30))) == nil)   // no token yet
+            #expect(limiter.record("rejected", now: t0.advanced(by: .seconds(61)))
                     == "rejected (996 earlier rejections suppressed)")
             #expect(limiter.suppressed == 0)
         }

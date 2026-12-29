@@ -398,12 +398,12 @@ public final class DaemonClient {
 /// The daemon's current fan hold. Distinguishes an unsupervised CLI hold (never
 /// watchdog-reverted — a fire-and-forget `thermocontrol max`) from a supervised
 /// app hold (reverted if the app stops checking in). These are the two states
-/// the old single `lastHeartbeat: Date?` nil conflated, which is why an app
+/// the old single optional heartbeat conflated, which is why an app
 /// heartbeat silently re-armed the watchdog against a CLI oneshot hold (v0.1.5).
 enum HoldState {
     case none
     case unsupervised(command: String)
-    case supervised(command: String, lastBeat: Date)
+    case supervised(command: String, lastBeat: ContinuousClock.Instant)
 
     /// The held command string ("max" / "set 3000" / "setfan 1 3000"), for
     /// wake re-apply. nil when nothing is held.
@@ -473,6 +473,7 @@ public final class DaemonServer {
         // First, before anything can log: the daemon's fan messages go to the
         // unified log with the daemon's own prefix.
         fanControl.logSink = { DaemonLog.notice("ThermoControl daemon: \($0)") }
+        fanControl.debugLogSink = { DaemonLog.debug("ThermoControl daemon: \($0)") }
         self.fanControl = fanControl
         fanControl.enableKeyInventoryCaching()
         self.ownerUID = ownerUID
@@ -480,7 +481,7 @@ public final class DaemonServer {
         // → clamp becomes a no-op and FanControl's own range check stays the backstop.
         self.fanLimits = (try? fanControl.status())?.fans
             .map { (Float($0.minRPM), Float($0.maxRPM)) } ?? []
-        self.rateLimiter = RateLimiter(now: Date())
+        self.rateLimiter = RateLimiter(now: .now)
         self.injectedSampler = sampleMaxTemp
 
         // Refuse to start with an unusable owner. uid 0 would make the socket
@@ -661,7 +662,7 @@ public final class DaemonServer {
                 // v0.1.5 fix: the app's heartbeat can no longer drag a CLI hold
                 // into the supervised branch.
                 guard case .supervised(_, let lastBeat) = current,
-                      HeartbeatWatchdog.revertsHold(lastBeat: lastBeat, now: Date()) else { continue }
+                      HeartbeatWatchdog.revertsHold(lastBeat: lastBeat, now: .now) else { continue }
 
                 // The revert happens even while the thermal floor holds fans at max:
                 // Apple's auto control is the safe default on a hot machine too. The
@@ -672,7 +673,7 @@ public final class DaemonServer {
                 // Only the revert path allocates anything autoreleasable (logging +
                 // error interpolation), and it never returns from this loop, so pool
                 // it. The sleep/guard/continue stay outside — a steady tick allocates
-                // nothing autoreleasable (Date is a value type).
+                // nothing autoreleasable.
                 autoreleasepool {
                     smcLock.lock()
                     defer { smcLock.unlock() }
@@ -706,7 +707,7 @@ public final class DaemonServer {
     /// this — reset must never be denied.
     private func allowWrite() -> Bool {
         rateLock.lock(); defer { rateLock.unlock() }
-        return rateLimiter.allow(now: Date())
+        return rateLimiter.allow(now: .now)
     }
 
     /// True while the thermal floor is overriding fans to max.
@@ -914,8 +915,7 @@ public final class DaemonServer {
     // MARK: - Request Processing
 
     /// Decode a request body → response: the framing/version/log wrapper around the
-    /// atomic process(). smcLock is taken ONLY for the process() call — never around
-    /// the I/O, so a slow-reading client can no longer hold it during the write.
+    /// atomic process(). Only SMC verbs take smcLock, never the socket I/O.
     private func processFrame(_ body: Data) -> DaemonResponse {
         guard let request = try? DaemonProtocol.decode(DaemonRequest.self, from: body) else {
             // Undecodable = unknown verb or a shape from a newer client.
@@ -925,21 +925,25 @@ public final class DaemonServer {
         guard request.v <= DaemonProtocol.version else {
             return .unsupported(daemonVersion: ThermoControlVersion.current)
         }
-        smcLock.lock()
-        let response = process(request)
-        smcLock.unlock()
-        // Verb + outcome only — never raw client bytes.
-        DaemonLog.notice("ThermoControl daemon: verb=\(request.verb.rawValue) outcome=\(response.ok ? "ok" : (response.error?.rawValue ?? "error"))")
+        let response: DaemonResponse
+        let routine: Bool
+        switch request.verb {
+        case .heartbeat, .state, .version:
+            response = process(request)
+            routine = true
+        case .status, .max, .auto, .releaseAppHold, .set, .setfan:
+            response = smcLock.withLock { process(request) }
+            routine = request.verb == .status
+        }
+        // Verb + outcome only — never raw client bytes. Failures are always visible.
+        let message = "ThermoControl daemon: verb=\(request.verb.rawValue) outcome=\(response.ok ? "ok" : (response.error?.rawValue ?? "error"))"
+        if routine && response.ok { DaemonLog.debug(message) }
+        else { DaemonLog.notice(message) }
         return response
     }
 
-    /// The full request dispatch — MOVED VERBATIM from the pre-Phase-4 serial handler.
-    /// The CALLER holds smcLock for the whole call, so every check-then-act
-    /// (blockedByCLIHold, rate limit, clamp, recordHold + SMC write) stays atomic exactly
-    /// as before; Phase 4 concurrency lives only in the I/O around this, never inside it.
-    /// Same-class concurrent writers resolve by last-write-wins (recordHold overwrites) —
-    /// the one authority rule is cross-class (CLI outranks app via blockedByCLIHold);
-    /// equal-authority ties are arbitrary-but-consistent by design, not by lock order.
+    /// The caller holds smcLock for SMC verbs. Their check-then-act sequences stay
+    /// atomic against other writers; state-only verbs synchronize via stateLock.
     private func process(_ request: DaemonRequest) -> DaemonResponse {
         let response: DaemonResponse
         do {
@@ -954,7 +958,7 @@ public final class DaemonServer {
                 stateLock.lock()
                 hold = oneshot
                     ? .unsupervised(command: heldCommand)
-                    : .supervised(command: heldCommand, lastBeat: Date())
+                    : .supervised(command: heldCommand, lastBeat: .now)
                 stateLock.unlock()
             }
 
@@ -1039,7 +1043,7 @@ public final class DaemonServer {
                 // convert a CLI hold into a supervised one (the v0.1.5 bug).
                 stateLock.lock()
                 if case .supervised(let c, _) = hold {
-                    hold = .supervised(command: c, lastBeat: Date())
+                    hold = .supervised(command: c, lastBeat: .now)
                 }
                 stateLock.unlock()
                 response = .ok()

@@ -20,14 +20,14 @@ struct DaemonInvariantsTests {
 
     @Test("burst up to capacity, then rate-limited, then refills at the rate")
     func rateLimiterBucket() {
-        let t0 = Date(timeIntervalSinceReferenceDate: 0)
+        let t0 = ContinuousClock.now
         var rl = RateLimiter(capacity: 20, refillPerSecond: 10, now: t0)
 
         for _ in 0..<20 { let ok = rl.allow(now: t0); #expect(ok) }   // full burst
         let drained = rl.allow(now: t0); #expect(drained == false)   // no time elapsed
 
         // After 1s, ~10 tokens are back.
-        let t1 = t0.addingTimeInterval(1.0)
+        let t1 = t0.advanced(by: .seconds(1))
         var allowed = 0
         for _ in 0..<20 { if rl.allow(now: t1) { allowed += 1 } }
         #expect(allowed == 10)
@@ -36,18 +36,18 @@ struct DaemonInvariantsTests {
 
     @Test("a steady ~10/s ramp (the pump's coalesced rate) never trips")
     func rateLimiterRampNeverTrips() {
-        var t = Date(timeIntervalSinceReferenceDate: 0)
+        var t = ContinuousClock.now
         var rl = RateLimiter(capacity: 20, refillPerSecond: 10, now: t)
         for _ in 0..<100 {                 // 10s of 10/s, spaced 100ms
             let ok = rl.allow(now: t)
             #expect(ok)
-            t = t.addingTimeInterval(0.1)
+            t = t.advanced(by: .milliseconds(100))
         }
     }
 
     @Test("an instantaneous flood is capped at the burst size")
     func rateLimiterFloodThrottled() {
-        let t = Date(timeIntervalSinceReferenceDate: 0)
+        let t = ContinuousClock.now
         var rl = RateLimiter(capacity: 20, refillPerSecond: 10, now: t)
         var allowed = 0
         for _ in 0..<1000 { if rl.allow(now: t) { allowed += 1 } }

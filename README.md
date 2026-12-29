@@ -61,7 +61,7 @@ Tools like **Macs Fan Control** and **TG Pro** charge $15–$20 for fan control 
 
 Every profile uses a proportional curve with a per-profile curve shape — fans ramp gradually with temperature, not as binary switches. All profiles share a unified 50°C off threshold (matching Apple's observed behavior). Each profile has its own sustained trigger duration — fans only engage after temperature stays above the start threshold for a profile-specific number of seconds, filtering transient spikes that resolve on their own. Reacting to transient spikes would cause the start/stop cycling that is the #1 cause of fan bearing wear (source: [Analog Devices fan control](https://www.analog.com/en/analog-dialogue/articles/how-to-control-fan-speed.html)).
 
-Thermal polling runs at 100ms (matching Apple's own thermalmonitord cadence) for smooth fan transitions. Each profile has its own ramp rates and curve shape tuned to its purpose. Ramp governor design sourced from [MAX31760 datasheet](https://www.analog.com/media/en/technical-documentation/data-sheets/max31760.pdf) and [Microchip AN771](https://ww1.microchip.com/downloads/en/appnotes/00771a.pdf).
+The app samples CPU and GPU temperatures every 100ms for smooth fan transitions. It reads full fan and sensor status for UI updates (once per second or on a state change) and spike monitoring (every two seconds). The app requests maximum cooling after three consecutive readings at or above 95°C; the daemon's independent safety floor is unchanged. Each profile has its own ramp rates and curve shape tuned to its purpose. Ramp governor design sourced from [MAX31760 datasheet](https://www.analog.com/media/en/technical-documentation/data-sheets/max31760.pdf) and [Microchip AN771](https://ww1.microchip.com/downloads/en/appnotes/00771a.pdf).
 
 | Profile | Fans off | Fans start | Ceiling | Max fan | Curve | Sustained trigger | Behavior |
 |---|---|---|---|---|---|---|---|
@@ -194,7 +194,7 @@ Apple doesn't do this because silence sells in store demos and most users never 
 ### FAQ
 
 **What if ThermoControl closes during normal use?**
-The daemon's heartbeat watchdog detects the app is gone within 15 seconds and resets fans to Apple defaults. On next launch, the app syncs to whatever the daemon is currently holding rather than forcing a reset — so a hold you set deliberately (e.g. `sudo thermocontrol max`) survives. If a thermal safety override is active when the app dies, the watchdog keeps fans at maximum and defers the reset until the machine has cooled below the safety threshold — it never drops fans back to auto while the machine is hot.
+After more than 15 seconds without an app heartbeat, the daemon's watchdog resets an app-owned hold to Apple defaults on its next check, even during a thermal safety override. The timeout uses elapsed time, so changing the system clock does not affect it. A deliberate CLI hold (e.g. `sudo thermocontrol max`) is unaffected by the app's heartbeat and survives an app restart.
 
 ### Resets and troubleshooting
 
