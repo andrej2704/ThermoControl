@@ -227,8 +227,8 @@ extension FanProfile {
     public static let menuBarProfiles: [FanProfile] = [silent, smart, balanced, performance, max]
 
     /// Resolve a persisted menu bar profile, falling back to Apple Default.
-    public static func selectable(id: String?) -> FanProfile {
-        menuBarProfiles.first { $0.id == id } ?? .silent
+    public static func selectable(id: String?, from profiles: [FanProfile] = menuBarProfiles) -> FanProfile {
+        profiles.first { $0.id == id } ?? .silent
     }
 }
 
@@ -247,9 +247,10 @@ extension FanProfile {
     /// Save into `dir`. Tests pass a temporary folder, so no test touches the
     /// user's real profiles.
     func save(in dir: URL) throws {
+        try validateCustom()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let data = try JSONEncoder().encode(self)
-        try data.write(to: dir.appendingPathComponent("\(id).json"))
+        try data.write(to: dir.appendingPathComponent("\(id).json"), options: .atomic)
     }
 
     public static func loadAll() -> [FanProfile] {
@@ -257,25 +258,79 @@ extension FanProfile {
     }
 
     static func loadAll(from dir: URL) -> [FanProfile] {
-        guard let files = try? FileManager.default.contentsOfDirectory(
-            at: dir, includingPropertiesForKeys: nil
-        ) else {
-            return builtIn
+        let files: [URL]
+        do {
+            files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        } catch {
+            if (error as NSError).code != NSFileReadNoSuchFileError || (error as NSError).domain != NSCocoaErrorDomain {
+                TFLogger.shared.error("Couldn't list custom profiles: \(error)")
+            }
+            return menuBarProfiles
         }
 
-        var profiles = builtIn
-        for file in files where file.pathExtension == "json" {
-            if let data = try? Data(contentsOf: file),
-               let profile = try? JSONDecoder().decode(FanProfile.self, from: data)
-            {
-                if let idx = profiles.firstIndex(where: { $0.id == profile.id }) {
-                    profiles[idx] = profile
-                } else {
-                    profiles.append(profile)
+        var profiles = menuBarProfiles
+        for file in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent })
+        where file.pathExtension == "json" {
+            do {
+                let data = try readProfileFile(file)
+                guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      Set(object.keys) == ["id", "name", "curve"] else {
+                    throw ProfileFileError.invalid("expected a fixed-shape profile (id, name, curve)")
                 }
+                let profile = try JSONDecoder().decode(FanProfile.self, from: data)
+                try profile.validateCustom()
+                guard file.deletingPathExtension().lastPathComponent == profile.id else {
+                    throw ProfileFileError.invalid("filename must match the profile id")
+                }
+                profiles.append(profile)
+            } catch {
+                TFLogger.shared.error("Custom profile \(file.lastPathComponent.debugDescription) rejected: \(error.localizedDescription)")
             }
         }
         return profiles
+    }
+
+    private func validateCustom() throws {
+        guard (1...48).contains(id.utf8.count),
+              id.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95 }),
+              !Self.menuBarProfiles.contains(where: { $0.id == id }) else {
+            throw ProfileFileError.invalid("use a unique lowercase id with letters, digits, hyphens or underscores")
+        }
+        guard (1...60).contains(name.count), !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              name.rangeOfCharacter(from: .controlCharacters) == nil else {
+            throw ProfileFileError.invalid("provide a single-line name of at most 60 characters")
+        }
+        guard !curve.handsOff, !curve.alwaysOn, !curve.instantEngage,
+              (35...70).contains(curve.stopTemp), curve.startTemp - curve.stopTemp >= Self.hysteresisDegrees,
+              curve.startTemp <= 75, curve.startTemp < curve.ceilingTemp, curve.ceilingTemp <= 90,
+              (0.25...1).contains(curve.maxRPMPercent), (0.025...1).contains(curve.rampUpPerSec),
+              (0.025...1).contains(curve.rampDownPerSec), (0...15).contains(curve.sustainedTriggerSec) else {
+            throw ProfileFileError.invalid("unsafe or unsupported curve settings")
+        }
+    }
+
+    static func readProfileFile(_ url: URL) throws -> Data {
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true else {
+            throw ProfileFileError.invalid("expected a regular file, not a symlink")
+        }
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        let limit = 16 * 1024
+        guard let data = try file.read(upToCount: limit + 1), data.count <= limit else {
+            throw ProfileFileError.invalid("expected a nonempty JSON file of at most 16 KiB")
+        }
+        return data
+    }
+}
+
+enum ProfileFileError: LocalizedError {
+    case invalid(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalid(let reason): return reason
+        }
     }
 }
 

@@ -95,29 +95,11 @@ struct MenuBarView: View {
             Divider().padding(.vertical, 4)
 
             SectionHeader(title: "PROFILE")
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(FanProfile.menuBarProfiles) { profile in
-                    let selected = profile.id == appState.activeProfile.id
-                    // A selected Apple Default row can still be clicked to release a CLI hold.
-                    Button {
-                        appState.selectProfile(profile)
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-                                .accessibilityHidden(true)
-                            Text(profileName(profile))
-                            Spacer()
-                            Text(profileCaption(profile))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 2)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                    .help(profileHelp(profile))
+            Group {
+                if appState.availableProfiles.count > FanProfile.menuBarProfiles.count {
+                    ScrollView { profileRows }.frame(height: 148)
+                } else {
+                    profileRows
                 }
             }
             .disabled(appState.isResettingToAppleDefault)
@@ -162,6 +144,34 @@ struct MenuBarView: View {
     }
 
     // MARK: - Helpers
+
+    private var profileRows: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(appState.availableProfiles) { profile in
+                let selected = profile.id == appState.activeProfile.id
+                // A selected Apple Default row can still be clicked to release a CLI hold.
+                Button {
+                    appState.selectProfile(profile)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                            .accessibilityHidden(true)
+                        Text(profileName(profile)).lineLimit(1)
+                        Spacer()
+                        Text(profileCaption(profile))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .help(profileHelp(profile))
+            }
+        }
+    }
 
     private var stateIndicator: some View {
         HStack(spacing: 4) {

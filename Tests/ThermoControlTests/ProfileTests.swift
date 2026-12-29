@@ -123,6 +123,9 @@ struct ProfileTests {
         try custom.save(in: dir)
 
         let loaded = FanProfile.loadAll(from: dir)
+        #expect(loaded.map(\.id) == FanProfile.menuBarProfiles.map(\.id) + [custom.id])
+        #expect(FanProfile.selectable(id: custom.id, from: loaded) == custom)
+        #expect(FanProfile.selectable(id: custom.id, from: FanProfile.menuBarProfiles) == .silent)
         let found = loaded.first { $0.id == "test_custom" }
         #expect(found != nil)
         #expect(found?.curve.startTemp == 55)
@@ -130,6 +133,45 @@ struct ProfileTests {
         #expect(found?.curve.curveShape == .easeOut)
         #expect(found?.curve.rampUpPerSec == 0.08)
         #expect(found?.curve.sustainedTriggerSec == 3)
+    }
+
+    @Test("Invalid and unsupported profiles do not reach the shared catalog")
+    func rejectCustomFiles() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let valid = FanProfile(id: "desk", name: "Desk", curve: .init())
+        let cases: [(String, FanProfile)] = [
+            ("balanced", FanProfile(id: "balanced", name: "Replacement", curve: .init())),
+            ("alias", valid),
+            ("descending", FanProfile(id: "descending", name: "Descending", curve: .init(ceilingTemp: 54))),
+            ("slow", FanProfile(id: "slow", name: "Slow", curve: .init(rampUpPerSec: 0.0001))),
+            ("fixed", FanProfile(id: "fixed", name: "Fixed", curve: .init(alwaysOn: true))),
+        ]
+        for (filename, profile) in cases {
+            try JSONEncoder().encode(profile).write(to: dir.appendingPathComponent("\(filename).json"))
+        }
+
+        let data = try JSONEncoder().encode(valid)
+        var object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        object["customCurve2D"] = ["points": []]
+        try JSONSerialization.data(withJSONObject: object).write(to: dir.appendingPathComponent("desk.json"))
+        try Data(repeating: 32, count: 16_385).write(to: dir.appendingPathComponent("large.json"))
+        #expect(FanProfile.loadAll(from: dir) == FanProfile.menuBarProfiles)
+    }
+
+    @Test("Custom saves reject unsafe filenames and non-finite curve inputs")
+    func rejectInvalidSaves() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        for profile in [
+            FanProfile(id: "../escape", name: "Escape", curve: .init()),
+            FanProfile(id: "nan", name: "NaN", curve: .init(stopTemp: .nan)),
+            FanProfile(id: "infinite", name: "Infinite", curve: .init(rampDownPerSec: .infinity)),
+        ] {
+            #expect(throws: ProfileFileError.self) { try profile.save(in: dir) }
+        }
+        #expect(!FileManager.default.fileExists(atPath: dir.path))
     }
 
     @Test("Safety threshold is 95°C")

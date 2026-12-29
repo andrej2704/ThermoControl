@@ -21,6 +21,7 @@ struct ThermoControl: ParsableCommand {
             SetSpeed.self,
             Status.self,
             Discover.self,
+            Profiles.self,
             Watch.self,
             Calibrate.self,
             Log.self,
@@ -30,6 +31,16 @@ struct ThermoControl: ParsableCommand {
             BuildApp.self,
         ]
     )
+}
+
+struct Profiles: ParsableCommand {
+    static let configuration = CommandConfiguration(abstract: "List built-in and custom app profiles")
+
+    func run() {
+        for profile in FanProfile.loadAll() {
+            print("\(profile.id)\t\(profile.id == FanProfile.silent.id ? "Apple Default" : profile.name)")
+        }
+    }
 }
 
 // MARK: - Daemon version reconciliation

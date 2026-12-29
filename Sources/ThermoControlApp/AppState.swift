@@ -13,6 +13,7 @@ import SwiftUI
 final class AppState: ObservableObject {
     @Published var latestStatus: ThermalStatus?
     @Published private(set) var activeProfile: FanProfile = .silent
+    let availableProfiles = FanProfile.loadAll()
     @Published private(set) var isResettingToAppleDefault = false
     @Published var monitorState: MonitorState = .idle
     @Published private(set) var menuBarTemperature: Int?
@@ -509,7 +510,8 @@ final class AppState: ObservableObject {
     /// The profile to restore at launch: the persisted choice resolved against the known
     /// profiles, or Silent when nothing is saved or the id no longer exists.
     private func restoredProfile() -> FanProfile {
-        FanProfile.selectable(id: UserDefaults.standard.string(forKey: Self.selectedProfileKey))
+        FanProfile.selectable(id: UserDefaults.standard.string(forKey: Self.selectedProfileKey),
+                              from: availableProfiles)
     }
 
     // MARK: - Daemon recovery

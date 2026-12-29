@@ -78,6 +78,30 @@ Thermal polling runs at 100ms (matching Apple's own thermalmonitord cadence) for
 - **At ceiling and above:** Fan speed at the profile's maximum (60%/85%/100%).
 - **Ramp down:** Each profile has its own ramp-down rate. Max uses a gentle governor to let temps stabilize before backing off.
 
+### Custom profiles
+
+Save a fixed-shape profile as `~/Library/Application Support/ThermoControl/profiles/desk.json`:
+
+```json
+{
+  "id": "desk", "name": "Desk",
+  "curve": {
+    "stopTemp": 45, "startTemp": 55, "ceilingTemp": 70, "maxRPMPercent": 0.75,
+    "handsOff": false, "alwaysOn": false, "instantEngage": false, "curveShape": "linear",
+    "rampUpPerSec": 0.08, "rampDownPerSec": 0.025, "sustainedTriggerSec": 4
+  }
+}
+```
+
+Relaunch the app to load changes into its **Profile** list. Run `thermocontrol profiles`
+without `sudo` to list the same profiles from disk without contacting the daemon or changing fans.
+`watch` still accepts only its original built-in profiles. Built-in IDs cannot be replaced;
+the filename must match the lowercase ID. Custom curves use Celsius and require a 35–70°C
+stop, a start at least 5°C higher and no higher than 75°C, and a higher ceiling of at most 90°C.
+The cap is 25–100%, subject to the hardware minimum; ramps are 2.5–100% of max RPM per second,
+and the start delay is 0–15 seconds. The 95°C safety override is unchanged.
+Only fixed-shape curves are accepted; upstream point-curve files are not imported.
+
 ## Install
 
 ### From source
